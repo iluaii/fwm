@@ -23,7 +23,7 @@ BUILD="$REPO/build-asan"
 KEEP=0
 LIST=0
 
-SCENARIOS="bare clients churn tiling groups desktops overlays radial physics reload ipc settings outputs monitors clipboard xwayland threads kill"
+SCENARIOS="bare clients churn tiling groups desktops overlays radial physics reload ipc settings outputs monitors focus clipboard xwayland threads kill"
 
 # A scenario whose compositor has to be started differently says so here, in a
 # variable named after it. `outputs` needs a second monitor, and the headless
@@ -33,6 +33,8 @@ outputs_env="WLR_HEADLESS_OUTPUTS=2"
 # boots in zero-g, and a window that never falls never finds a floor. Its HOME
 # is set further down, once there is a directory to point it at.
 monitors_env="WLR_HEADLESS_OUTPUTS=2 FWM_TEST_GRAVITY=1"
+# `focus` is about the keyboard being on one screen and the hand on the other.
+focus_env="WLR_HEADLESS_OUTPUTS=2"
 
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
@@ -762,6 +764,46 @@ sc_monitors() {
         claim "right edge of the window on desktop $d" \
               "$((wx - d * stride_w + ww))" "$glass" 4
     done
+}
+
+# Where a new window's keyboard goes, with the keys on one monitor and the hand
+# on the other. A window started by a bind there is what you are waiting for and
+# takes the keys; one that merely turns up there — a program run from the
+# terminal you are typing in — leaves them where they are. Both were wrong at
+# one time or another, each fixed by breaking the other.
+sc_focus() {
+    [ -n "$TERM_CMD" ] || { echo "  (no client — skipped)"; return 0; }
+    n="$("$FWMCTL" outputs 2>/dev/null | grep -o '"name"' | wc -l)"
+    [ "$n" -ge 2 ] || { echo "  (one monitor — skipped)"; return 0; }
+
+    ids_now() { "$FWMCTL" windows 2>/dev/null | grep -o '"id":[0-9]*' | cut -d: -f2 | sort; }
+    focused_id() {
+        "$FWMCTL" windows 2>/dev/null | tr '{' '\n' | grep '"focused":true' \
+            | grep -o '"id":[0-9]*' | cut -d: -f2
+    }
+
+    # The keys in a window on the first screen.
+    act focus_output:1 0.3
+    before="$(ids_now)"
+    client 40
+    first="$(ids_now | grep -vxF "${before:-!}" | head -1)"
+    [ -n "$first" ] || { echo "  (client never mapped — skipped)"; return 0; }
+
+    # The hand on the empty second one, the keys left behind in the first.
+    act focus_output:2 0.3
+    ctl window "$first" focus=on
+    claim "the window on the first screen has the keys" "$(focused_id)" "$first"
+
+    before="$(ids_now)"
+    act "spawn:$TERM_CMD -e sleep 40" 1.5
+    asked="$(ids_now | grep -vxF "${before:-!}" | head -1)"
+    claim "a window asked for on the second screen takes the keys" "$(focused_id)" "$asked"
+
+    # Not asked for: it opens on the second screen too, and the keys stay put.
+    ctl window "$first" focus=on
+    before="$(ids_now)"
+    client 40
+    claim "a window nobody asked fwm for leaves the keys alone" "$(focused_id)" "$first"
 }
 
 # What the compositor keeps of a copy after the window that made it is gone.

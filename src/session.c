@@ -429,7 +429,7 @@ void session_restore(struct FwmServer *server) {
         const char *prefix = SESSION_SHELL "\t-c\t";
         if (strncmp(e->argv_key, prefix, strlen(prefix)) == 0) {
             const char *cmd = e->argv_key + strlen(prefix);
-            launched_note(server, server_spawn(cmd), desktop, cmd);
+            launched_note(server, server_spawn(cmd), desktop, cmd, false);
         } else {
             spawn_argv_key(e->argv_key);
         }
@@ -492,13 +492,13 @@ void session_debug_desktop(struct FwmServer *server) {
      * run came up tiled on both desktops and showed the same half twice. What
      * this function puts on screen is its own business, not the config's. */
     server_set_desktop_mode(server, 0, DESKTOP_MODE_PHYSICS);
-    launched_note(server, server_spawn(cmd), 0, cmd);
+    launched_note(server, server_spawn(cmd), 0, cmd, false);
 
     /* Tiling before the window rather than after it, so the second terminal is
      * a tile from the moment it maps instead of a floating window the layout
      * takes hold of a frame later. */
     server_set_desktop_mode(server, 1, DESKTOP_MODE_TILING);
-    launched_note(server, server_spawn(cmd), 1, cmd);
+    launched_note(server, server_spawn(cmd), 1, cmd, false);
 
     wlr_log(WLR_INFO, "fwm -debug: no session restore, no startup commands, "
                       "two terminals (desktop 1 physics, desktop 2 tiling)");

@@ -1266,14 +1266,22 @@ void view_map(FwmView *view) {
      * started on desktop 2 and walked away from used to pull the keyboard
      * after it when it finally opened — onto a desktop nobody was looking at.
      * The same line xdg-activation draws (server_seat.c), minus the camera:
-     * opening is not a request to be shown. */
+     * opening is not a request to be shown.
+     *
+     * Except for the window you just asked for, on a screen you can see. On
+     * two monitors the hand going to the empty one focuses nothing, so the
+     * keys stay in a window on the other — and the terminal opened there by
+     * a bind used to come up unfocused. See launched_takes_focus; asked even
+     * when the first test already passes, so the launch is spent either way. */
     int desktop = body ? body->desktop_id : current_desktop;
     FwmView *focused = view->server->focused_view;
     PhysicsBody *focused_body = focused
         ? physics_find_body(&view->server->physics, focused->id) : NULL;
     int working = focused_body ? focused_body->desktop_id
                                : server_active_desktop(view->server);
-    if (desktop == working) {
+    bool awaited = launched_takes_focus(view->server, view)
+                && server_output_showing(view->server, desktop);
+    if (desktop == working || awaited) {
         server_focus_view(view->server, view);
     } else {
         /* Still on top of its own desktop, as the focus would have put it —

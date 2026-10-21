@@ -252,6 +252,9 @@ void server_focus_view(FwmServer *server, struct FwmView *view) {
 
     struct FwmView *prev_focus = server->focused_view;
     server->focused_view = view;
+    /* Only a real move: taking the keys back from a menu is not the user
+     * going somewhere else (see launched_takes_focus). */
+    if (prev_focus != view) server->focus_serial++;
 
     /* Before anything else: whatever was holding the pointer is not what the
      * user is on any more, and a held lock would freeze the cursor everywhere. */

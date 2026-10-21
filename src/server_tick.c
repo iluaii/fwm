@@ -1374,11 +1374,17 @@ void server_camera_settled(FwmServer *server) {
      * that then lands on that very number would skip the re-home entirely and
      * strand the keyboard on a window nobody can see. No window in fwm is
      * sticky, so a focused window on another desktop is always wrong, whatever
-     * the cache says. */
+     * the cache says.
+     *
+     * Another desktop than this one, that is, which nobody is showing. A
+     * window on the other monitor is in plain view: any camera coming to rest
+     * — a slide finishing over there — used to pull the keys off it onto the
+     * screen the hand happened to be over. */
     FwmView *focused = server->focused_view;
     PhysicsBody *fb = focused
         ? physics_find_body(&server->physics, focused->id) : NULL;
-    int stranded = fb && fb->desktop_id != arrived;
+    int stranded = fb && fb->desktop_id != arrived
+                && !server_output_showing(server, fb->desktop_id);
 
     /* The `desktop` event rides the same test on purpose. It is the only place
      * one is emitted, so a cache that lied dropped the event as well as the

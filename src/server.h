@@ -796,6 +796,7 @@ typedef struct FwmServer {
     char *test_action;
     struct wl_event_source *test_action_timer;
     int focus_desktop;  /* desktop server_refocus last homed the keyboard on */
+    unsigned focus_serial;  /* bumped each time the keyboard moves to another window */
     int tick_idle;      /* physics timer is on the slow heartbeat */
 
     /* The size of ONE desktop, taken from the largest monitor — so that no

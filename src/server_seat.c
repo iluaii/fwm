@@ -159,15 +159,16 @@ FwmView *view_from_surface(FwmServer *server, struct wlr_surface *surface) {
 void idle_inhibit_refresh(FwmServer *server) {
     if (!server->idle_notifier || !server->idle_inhibit) return;
 
-    int visible_d = server_active_desktop(server);
     int inhibited = 0;
     struct wlr_idle_inhibitor_v1 *inh;
     wl_list_for_each(inh, &server->idle_inhibit->inhibitors, link) {
         FwmView *v = view_from_surface(server, inh->surface);
         if (!v) continue;
         PhysicsBody *pb = physics_find_body(&server->physics, v->id);
-        /* No body means a hidden group member — not visible by definition. */
-        if (pb && pb->desktop_id == visible_d) { inhibited = 1; break; }
+        /* No body means a hidden group member — not visible by definition.
+         * Visible on any monitor: a video playing on the second screen while
+         * the hand works on the first is still being watched. */
+        if (pb && server_output_showing(server, pb->desktop_id)) { inhibited = 1; break; }
     }
 
     if (inhibited != server->idle_inhibited) {
@@ -299,9 +300,11 @@ static void handle_xdg_activation_request_activate(struct wl_listener *listener,
 
     PhysicsBody *pb = physics_find_body(&server->physics, view->id);
     int target_d = (pb && pb->desktop_id >= 0 && pb->desktop_id < FWM_DESKTOPS) ? pb->desktop_id : -1;
-    int visible_d = server_active_desktop(server);
-
-    if (target_d >= 0 && target_d != visible_d) {
+    /* On screen means on ANY screen. Asking only the monitor under the hand
+     * turned a window in plain view on the other one into "somewhere else":
+     * a red digit for a desktop you are looking at, and under `always` the
+     * monitor under the hand dragged over to show it a second time. */
+    if (target_d >= 0 && !server_output_showing(server, target_d)) {
         /* Off-screen window. Panning the camera away from what the user is
          * working on is the disruptive part of activation, so only "always"
          * may do it; the other two policies turn the request into a red digit

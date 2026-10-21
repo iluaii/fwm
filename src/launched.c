@@ -35,6 +35,8 @@ struct LaunchEntry {
     double at;      /* CLOCK_MONOTONIC seconds */
     char cmd[LAUNCHED_CMD_MAX];   /* "" when not known */
     int written;    /* desktop the session last wrote it down on, or -1 */
+    bool focus;     /* may still hand its first window the keyboard */
+    unsigned focus_serial;   /* server->focus_serial when it was launched */
 };
 
 struct FwmLaunched {
@@ -109,7 +111,8 @@ static void expire(struct FwmLaunched *t, double now) {
     t->count = keep;
 }
 
-void launched_note(struct FwmServer *server, pid_t pid, int desktop, const char *cmd) {
+void launched_note(struct FwmServer *server, pid_t pid, int desktop, const char *cmd,
+                   bool asked) {
     if (!server || pid <= 0) return;
     if (desktop < 0 || desktop >= FWM_DESKTOPS) return;
 
@@ -144,6 +147,8 @@ void launched_note(struct FwmServer *server, pid_t pid, int desktop, const char 
     t->e[t->count].desktop = desktop;
     t->e[t->count].at = now;
     t->e[t->count].written = -1;
+    t->e[t->count].focus = asked;
+    t->e[t->count].focus_serial = server->focus_serial;
     /* Too long to keep whole is not kept at all: half a command relaunches
      * something else. */
     if (cmd && strlen(cmd) < sizeof(t->e[0].cmd))
@@ -184,6 +189,13 @@ static struct LaunchEntry *find_launch(struct FwmServer *server, struct FwmView 
 int launched_desktop(struct FwmServer *server, struct FwmView *view) {
     struct LaunchEntry *e = find_launch(server, view, true);
     return e ? e->desktop : -1;
+}
+
+bool launched_takes_focus(struct FwmServer *server, struct FwmView *view) {
+    struct LaunchEntry *e = find_launch(server, view, true);
+    if (!e || !e->focus) return false;
+    e->focus = false;
+    return e->focus_serial == server->focus_serial;
 }
 
 bool launched_command(struct FwmServer *server, struct FwmView *view,

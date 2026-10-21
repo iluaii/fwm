@@ -61,13 +61,40 @@ struct FwmView;
 
 /* Remember that `pid` was started while `desktop` was the one in front of you,
  * by running `cmd` through sh -c (NULL when there is none worth keeping).
- * pid <= 0 is ignored, so a caller that failed to fork needs no branch. */
-void launched_note(struct FwmServer *server, pid_t pid, int desktop, const char *cmd);
+ * `asked`: a person asked for it just now (a bind, the launcher), rather than
+ * the session bringing it back — only that may hand its window the keyboard,
+ * see launched_takes_focus. pid <= 0 is ignored, so a caller that failed to
+ * fork needs no branch. */
+void launched_note(struct FwmServer *server, pid_t pid, int desktop, const char *cmd,
+                   bool asked);
 
 /* The desktop this window's application was launched from, or -1 when it was
  * not launched by us, when the launch has expired, or when the window's process
  * cannot be read. Does not consume the entry. */
 int launched_desktop(struct FwmServer *server, struct FwmView *view);
+
+/* This window is the answer to a launch somebody is still waiting on, and
+ * takes the keyboard wherever it opens.
+ *
+ * Opening somewhere other than the focused window's desktop is normally not
+ * enough to be focused (view_map): a debug build started from a terminal on
+ * one monitor must not carry the keys off to the other. But on two monitors
+ * the focused window is very often NOT where you are: the hand moves to the
+ * empty second screen, which focuses nothing, and the terminal asked for
+ * there opened unfocused while the keys stayed in the window on the first.
+ *
+ * What tells the two apart is who asked. A launch made by a bind or the
+ * launcher, after which the keyboard has gone nowhere else, is still the last
+ * thing you did — its window is what you are waiting for. Once the focus has
+ * moved to another window since (you clicked into something, switched the
+ * desktop, read something while Steam loaded) you are doing something else,
+ * and the window opens without taking the keys.
+ *
+ * Once per launch: the first window claims it. A splash screen and then the
+ * real window are covered by the ordinary rule — the second opens on the
+ * desktop of the first, which has the focus — and a terminal launched a
+ * minute ago does not pass it on to every program started inside it. */
+bool launched_takes_focus(struct FwmServer *server, struct FwmView *view);
 
 /* The command this window's application was started with, for the session to
  * relaunch instead of the window's own process.

@@ -1242,7 +1242,7 @@ static void launch_selected(Launcher *l) {
      * same double fork, so that the desktop this was launched from is recorded
      * the one way it is recorded everywhere — an application picked here takes
      * just as long to appear as one started from a keybind. */
-    launched_note(l->server, server_spawn(cmd), server_active_desktop(l->server), cmd);
+    launched_note(l->server, server_spawn(cmd), server_active_desktop(l->server), cmd, true);
 }
 
 /* Put the selection on match `sel` and slide the window just far enough to
