@@ -110,7 +110,11 @@ jobs:
   # finds should not stop unrelated work. Remove that line once it is clean.
   thread:
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container:
+      image: archlinux:latest
+      # Needed to write vm.mmap_rnd_bits below; Docker's seccomp also blocks
+      # setarch -R, so there is no unprivileged way to turn ASLR down.
+      options: --privileged
     continue-on-error: true
     steps:
       - name: Install dependencies
@@ -138,5 +142,9 @@ jobs:
         # all; the rest are here because a race does not need the feature that
         # owns the thread to be the one that trips it.
         run: |
+          # The runner kernel uses 32 bits of mmap entropy; TSan's shadow map
+          # needs <= 28 and dies at startup ("incompatible memory layout")
+          # before a single scenario runs.
+          sysctl -w vm.mmap_rnd_bits=28
           mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
           ./tests/dynamic.sh -b build-tsan threads physics clients kill
