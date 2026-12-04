@@ -495,9 +495,20 @@ static void popup_place(struct FwmPopup *p) {
                    : (struct wlr_box){ 0, 0, server->screen_width, server->screen_height };
     }
 
+    /* The box is in the root's SURFACE coordinates, and rx/ry are where its
+     * window GEOMETRY starts (that is where the scene puts the tree). A client
+     * that draws its own shadow or border has geometry inside the surface, and
+     * the box then sat that much off: a menu was allowed to hang past the
+     * screen edge by the margin, or flipped away from an edge it still fit. */
+    int gx = 0, gy = 0;
+    if (root->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL) {
+        gx = root->geometry.x;
+        gy = root->geometry.y;
+    }
+
     struct wlr_box box = {
-        .x = area.x - rx,
-        .y = area.y - ry,
+        .x = area.x - rx + gx,
+        .y = area.y - ry + gy,
         .width = area.width,
         .height = area.height,
     };
