@@ -57,6 +57,7 @@ struct FwmServer;
 struct FwmView;
 
 #define LAUNCHED_TTL 120.0   /* seconds a launch places the windows it opens */
+#define LAUNCHED_GUESS_TTL 5.0 /* seconds an untraceable window may still be a launch's */
 #define LAUNCHED_CMD_MAX 512 /* longest command remembered with a launch */
 
 /* Remember that `pid` was started while `desktop` was the one in front of you,

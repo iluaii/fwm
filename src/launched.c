@@ -193,6 +193,24 @@ int launched_desktop(struct FwmServer *server, struct FwmView *view) {
 
 bool launched_takes_focus(struct FwmServer *server, struct FwmView *view) {
     struct LaunchEntry *e = find_launch(server, view, true);
+    if (!e) {
+        /* No process of this window descends from any launch: a new window of
+         * an application that was already running (a browser, anything
+         * single-instance) is opened by the process that is already there, and
+         * the command asked for just now only prompted it. So the ancestry
+         * test finds nothing, and the one you were waiting for came up
+         * unfocused. The question there is only timing: the newest launch
+         * somebody asked for a few seconds ago, with the keyboard still where it
+         * was. Short on purpose — this guesses, and the ancestry above does not. */
+        double now = now_sec();
+        struct FwmLaunched *t = server->launched;
+        for (int i = t ? t->count - 1 : -1; i >= 0; i--) {
+            if (t->e[i].focus && now - t->e[i].at <= LAUNCHED_GUESS_TTL) {
+                e = &t->e[i];
+                break;
+            }
+        }
+    }
     if (!e || !e->focus) return false;
     e->focus = false;
     return e->focus_serial == server->focus_serial;
