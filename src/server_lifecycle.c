@@ -40,6 +40,7 @@
 #include "ui/tray.h"
 #include "ui/stats_menu.h"
 #include "sidebar.h"
+#include "orb.h"
 #include "stats.h"
 #include "ui/hints.h"
 #include "ui/errors.h"
@@ -917,6 +918,8 @@ void server_destroy(FwmServer *server) {
     server->stats = NULL;
     sidebar_feed_destroy(server->sidebar_feed);
     server->sidebar_feed = NULL;
+    orb_destroy(server->orb);
+    server->orb = NULL;
     screenshot_cleanup(server);
     clipboard_destroy(server->clipboard);
     server->clipboard = NULL;

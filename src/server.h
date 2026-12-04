@@ -442,6 +442,8 @@ typedef struct FwmServer {
     /* What the [sidebar] column says: its commands and sensors, sampled once
      * for every monitor. NULL while the sidebar is off. */
     struct FwmSidebarFeed *sidebar_feed;
+    /* The [orb] drifting over the wallpaper. NULL while it is off. */
+    struct FwmOrb *orb;
 
     /* [physics] mass = "ram": the mode server_mass_sync last acted on, and when
      * it may next walk /proc. Zero-initialised to PHYSICS_MASS_SIZE, which is

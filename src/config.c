@@ -1615,6 +1615,177 @@ static void load_sidebar(toml_table_t *root, FwmConfig *cfg) {
         sidebar_check_line(cfg, sb->lines[i], seen, &seen_count);
 }
 
+/* ── orb section ─────────────────────────────────────────────────────── */
+
+static int orb_own_key(const char *key) {
+    static const char *const own[] = {
+        "enabled", "output", "size", "shape", "petals", "depth", "spin", "fill", "ring", "glow",
+        "center", "fill_color", "ring_color", "back_color", "border_color", "text_color",
+        "glow_color", "border_width", "ring_width", "opacity", "waves", "wave_amp",
+        "wave_len", "wave_speed", "drift", "speed", "gravity", "bounce", "slosh", "font",
+    };
+    for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++)
+        if (strcmp(key, own[i]) == 0) return 1;
+    return 0;
+}
+
+static double orb_clamp(double v, double lo, double hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+static void orb_color_in(toml_table_t *tbl, FwmConfig *cfg, const char *key, OrbColor *out) {
+    toml_datum_t d = toml_string_in(tbl, key);
+    if (!d.ok) return;
+    if (parse_hex_color(d.u.s, out->c)) out->has = 1;
+    else config_report_error(cfg, "[orb] %s: \"%s\" is not #RRGGBB[AA]", key, d.u.s);
+    free(d.u.s);
+}
+
+/* A readout slot ("fill", "ring", ...): "" is none, anything else must be a
+ * built-in or a command defined in the same table — a misspelt name and a
+ * sensor with nothing to say look identical on screen. */
+static void orb_slot_in(toml_table_t *tbl, FwmConfig *cfg, const char *key, char *out) {
+    toml_datum_t d = toml_string_in(tbl, key);
+    if (!d.ok) return;
+    if (strlen(d.u.s) >= ORB_NAME_MAX) {
+        config_report_error(cfg, "[orb] %s: \"%s\" is too long for a readout name", key, d.u.s);
+    } else {
+        int known = d.u.s[0] == '\0' || stats_is_builtin(d.u.s);
+        for (int i = 0; !known && i < cfg->orb.custom_count; i++)
+            known = strcmp(cfg->orb.custom[i].name, d.u.s) == 0;
+        if (known) snprintf(out, ORB_NAME_MAX, "%s", d.u.s);
+        else config_report_error(cfg, "[orb] %s: no readout called \"%s\" — a built-in "
+                                      "(cpu, ram, gpu, bat, net) or a command of its own "
+                                      "in [orb]", key, d.u.s);
+    }
+    free(d.u.s);
+}
+
+static void load_orb(toml_table_t *root, FwmConfig *cfg) {
+    OrbConfig *o = &cfg->orb;
+    memset(o, 0, sizeof(*o));
+    o->size = 140.0;
+    o->shape = ORB_CIRCLE;
+    o->petals = 8;
+    o->depth = 0.08;
+    o->border_width = 2.0;
+    o->ring_width = 6.0;
+    o->opacity = 1.0;
+    o->waves = 2;
+    o->wave_amp = 6.0;
+    o->wave_len = 0.8;
+    o->wave_speed = 0.35;
+    o->drift = 1;
+    o->speed = 20.0;
+    o->bounce = 0.8;
+    o->slosh = 1.0;
+    snprintf(o->font, sizeof(o->font), "sans Bold");
+    snprintf(o->fill, sizeof(o->fill), "ram");
+    snprintf(o->ring, sizeof(o->ring), "cpu");
+    snprintf(o->glow, sizeof(o->glow), "gpu");
+    snprintf(o->center, sizeof(o->center), "cpu");
+
+    if (!root) return;
+    toml_table_t *tbl = toml_table_in(root, "orb");
+    if (!tbl) return;
+
+    toml_datum_t e = toml_bool_in(tbl, "enabled");
+    if (e.ok) o->enabled = e.u.b ? 1 : 0;
+    toml_datum_t dr = toml_bool_in(tbl, "drift");
+    if (dr.ok) o->drift = dr.u.b ? 1 : 0;
+
+    LOAD_DOUBLE(tbl, "size", o->size);
+    LOAD_DOUBLE(tbl, "depth", o->depth);
+    LOAD_DOUBLE(tbl, "spin", o->spin);
+    LOAD_DOUBLE(tbl, "border_width", o->border_width);
+    LOAD_DOUBLE(tbl, "ring_width", o->ring_width);
+    LOAD_DOUBLE(tbl, "opacity", o->opacity);
+    LOAD_DOUBLE(tbl, "wave_amp", o->wave_amp);
+    LOAD_DOUBLE(tbl, "wave_len", o->wave_len);
+    LOAD_DOUBLE(tbl, "wave_speed", o->wave_speed);
+    LOAD_DOUBLE(tbl, "speed", o->speed);
+    LOAD_DOUBLE(tbl, "gravity", o->gravity);
+    LOAD_DOUBLE(tbl, "bounce", o->bounce);
+    LOAD_DOUBLE(tbl, "slosh", o->slosh);
+    toml_datum_t pe = toml_int_in(tbl, "petals");
+    if (pe.ok) o->petals = (int)orb_clamp((double)pe.u.i, 3, 16);
+    toml_datum_t wv = toml_int_in(tbl, "waves");
+    if (wv.ok) o->waves = (int)orb_clamp((double)wv.u.i, 1, 3);
+
+    o->size = orb_clamp(o->size, 60.0, 500.0);
+    o->depth = orb_clamp(o->depth, 0.0, 0.45);
+    o->spin = orb_clamp(o->spin, -360.0, 360.0);
+    o->border_width = orb_clamp(o->border_width, 0.0, 20.0);
+    o->ring_width = orb_clamp(o->ring_width, 0.0, 40.0);
+    o->opacity = orb_clamp(o->opacity, 0.0, 1.0);
+    o->wave_amp = orb_clamp(o->wave_amp, 0.0, 40.0);
+    o->wave_len = orb_clamp(o->wave_len, 0.2, 2.0);
+    o->wave_speed = orb_clamp(o->wave_speed, 0.0, 5.0);
+    o->speed = orb_clamp(o->speed, 0.0, 600.0);
+    o->gravity = orb_clamp(o->gravity, -3000.0, 3000.0);
+    o->bounce = orb_clamp(o->bounce, 0.0, 1.0);
+    o->slosh = orb_clamp(o->slosh, 0.0, 2.0);
+
+    toml_datum_t od = toml_string_in(tbl, "output");
+    if (od.ok) {
+        if (strlen(od.u.s) >= sizeof(o->output))
+            config_report_error(cfg, "[orb] output: \"%s\" is not a monitor name", od.u.s);
+        else snprintf(o->output, sizeof(o->output), "%s", od.u.s);
+        free(od.u.s);
+    }
+    toml_datum_t sh = toml_string_in(tbl, "shape");
+    if (sh.ok) {
+        if      (strcmp(sh.u.s, "circle")   == 0) o->shape = ORB_CIRCLE;
+        else if (strcmp(sh.u.s, "flower")   == 0) o->shape = ORB_FLOWER;
+        else if (strcmp(sh.u.s, "squircle") == 0) o->shape = ORB_SQUIRCLE;
+        else if (strcmp(sh.u.s, "polygon")  == 0) o->shape = ORB_POLYGON;
+        else if (strcmp(sh.u.s, "star")     == 0) o->shape = ORB_STAR;
+        else config_report_error(cfg, "[orb] shape: \"%s\" is not circle, flower, squircle, "
+                                      "polygon or star", sh.u.s);
+        free(sh.u.s);
+    }
+    toml_datum_t f = toml_string_in(tbl, "font");
+    if (f.ok) {
+        snprintf(o->font, sizeof(o->font), "%s", f.u.s);
+        free(f.u.s);
+    }
+
+    orb_color_in(tbl, cfg, "fill_color", &o->fill_color);
+    orb_color_in(tbl, cfg, "ring_color", &o->ring_color);
+    orb_color_in(tbl, cfg, "back_color", &o->back_color);
+    orb_color_in(tbl, cfg, "border_color", &o->border_color);
+    orb_color_in(tbl, cfg, "text_color", &o->text_color);
+    orb_color_in(tbl, cfg, "glow_color", &o->glow_color);
+
+    /* Commands first, so the slots can be checked against them in any order. */
+    for (int i = 0; ; i++) {
+        const char *key = toml_key_in(tbl, i);
+        if (!key) break;
+        if (orb_own_key(key)) continue;
+        toml_datum_t d = toml_string_in(tbl, key);
+        if (!d.ok) continue;
+        if (stats_is_builtin(key)) {
+            config_report_error(cfg, "[orb] %s is a built-in readout and cannot be given "
+                                     "a command", key);
+        } else if (strlen(key) >= ORB_NAME_MAX) {
+            config_report_error(cfg, "[orb] readout name \"%s\" is too long (max %d)",
+                                key, ORB_NAME_MAX - 1);
+        } else if (o->custom_count >= STATS_MAX_ITEMS) {
+            config_report_error(cfg, "[orb] more than %d commands — \"%s\" ignored",
+                                STATS_MAX_ITEMS, key);
+        } else {
+            StatsCustom *cu = &o->custom[o->custom_count++];
+            snprintf(cu->name, sizeof(cu->name), "%s", key);
+            snprintf(cu->cmd, sizeof(cu->cmd), "%s", d.u.s);
+        }
+        free(d.u.s);
+    }
+    orb_slot_in(tbl, cfg, "fill", o->fill);
+    orb_slot_in(tbl, cfg, "ring", o->ring);
+    orb_slot_in(tbl, cfg, "glow", o->glow);
+    orb_slot_in(tbl, cfg, "center", o->center);
+}
+
 /* ── volume section ──────────────────────────────────────────────────── */
 
 /* Is `name` an executable on PATH? Used to pick between wpctl and pactl, which
@@ -2641,6 +2812,7 @@ void config_load(FwmConfig *cfg, const char *path) {
     load_mixer(NULL, cfg);
     load_stats(NULL, cfg);
     load_sidebar(NULL, cfg);
+    load_orb(NULL, cfg);
     load_mouse(NULL, cfg);   /* the built-in drag verbs, for every early-out below */
     load_sun(NULL, cfg);     /* likewise: a sun in the sky before anything is read */
     load_star(NULL, &cfg->star, cfg);
@@ -2701,6 +2873,7 @@ void config_load(FwmConfig *cfg, const char *path) {
     load_mixer(root, cfg);
     load_stats(root, cfg);
     load_sidebar(root, cfg);
+    load_orb(root, cfg);
     load_wallpaper(root, cfg);
     load_wallpaper_picker(root, cfg);
     load_liquids_ready(root, cfg);

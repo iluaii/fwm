@@ -38,6 +38,7 @@
 #include "wallpaper.h"
 #include "grass.h"
 #include "sidebar.h"
+#include "orb.h"
 #include "glass.h"
 #include "star_draw.h"
 #include "space_draw.h"
@@ -127,6 +128,9 @@ static void server_animate(FwmServer *server) {
      * animation to its end. */
     if (dt > 0.25) dt = 0.25;
     server->last_anim = now;
+
+    /* The orb drifts, so it is driven by the frame clock; see the tick. */
+    if (orb_busy(server->orb)) server_orb_sync(server, dt);
 
     /* ── effect frame diagnostics (FWM_DEBUG_EFFECTS) ──────────────────────
      * Counted here because this is the one place that knows how much real time
@@ -1372,6 +1376,32 @@ void server_sidebar_sync(FwmServer *server, double dt) {
         sidebar_set_origin(o->sidebar, o->box.x, o->box.y);
         sidebar_draw(o->sidebar, cfg, server->sidebar_feed, o->wlr_output->name);
     }
+}
+
+void server_orb_sync(FwmServer *server, double dt) {
+    const OrbConfig *cfg = &server->config.orb;
+    if (!cfg->enabled) {
+        if (server->orb) {
+            orb_destroy(server->orb);
+            server->orb = NULL;
+        }
+        return;
+    }
+    /* The monitor it was told to live on, else the primary: a name that is not
+     * plugged in must not leave the orb nowhere, so it falls back too. */
+    FwmOutput *o = NULL, *it;
+    if (cfg->output[0]) {
+        wl_list_for_each(it, &server->outputs, link) {
+            if (it->enabled && it->box.width > 0 && it->box.height > 0 &&
+                strcmp(it->wlr_output->name, cfg->output) == 0) { o = it; break; }
+        }
+    }
+    if (!o) o = server_primary_output(server);
+    if (!o) return;
+    if (!server->orb)
+        server->orb = orb_create(server->layer_sidebar, cfg);
+    if (!server->orb) return;
+    orb_tick(server->orb, cfg, dt, &o->box, o->wlr_output->name);
 }
 
 /* This monitor's status strip, at the top of it. */

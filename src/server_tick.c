@@ -43,6 +43,7 @@
 #include "ui/cairo_overlay.h"
 #include "wallpaper.h"
 #include "cava.h"
+#include "orb.h"
 #include "grass.h"
 #include "star_draw.h"
 #include "sound.h"
@@ -470,6 +471,7 @@ static int server_is_busy(FwmServer *server) {
      * be shoved by a bar that teleported rather than rose. Silence lets it go
      * idle again, so a configured visualiser costs nothing while nothing plays. */
     if (cava_busy(server->cava)) return 1;
+    if (orb_busy(server->orb)) return 1;               /* drifting, sloshing */
     /* A dim on its way in or out. Nothing else on this list covers it: clicking
      * from one window to another moves no window and damages nothing the scene
      * would schedule a frame for, so the loop dropped to the 200ms heartbeat
@@ -1759,6 +1761,10 @@ static int physics_tick_cb(void *data) {
      * as the rest. */
     server_grass_sync(server);
     server_sidebar_sync(server, elapsed);
+    /* Only while it is still: once it moves, server_animate drives it from the
+     * frame clock, and a second driver on this timer would beat against it —
+     * the same two-clocks fault the other visual effects were moved for. */
+    if (!orb_busy(server->orb)) server_orb_sync(server, elapsed);
     FwmOutput *go;
     wl_list_for_each(go, &server->outputs, link) {
         if (!go->grass) continue;

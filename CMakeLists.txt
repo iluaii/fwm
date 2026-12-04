@@ -158,6 +158,7 @@ set(SOURCES
     src/cava.c
     src/grass.c
     src/sidebar.c
+    src/orb.c
     src/sound.c
     src/wav.c
     src/ram.c

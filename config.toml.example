@@ -1727,3 +1727,12 @@ dir = "~/Pictures"
 #[[wallpaper]]
 #path   = "/home/you/Pictures/desk.jpg"
 #output = "HDMI-A-1"
+
+# An object that drifts over the wallpaper and shows the machine as a level of
+# liquid, a ring and a glow. Every option: docs/configuration.md#orb
+#[orb]
+#enabled = true
+#shape   = "flower"
+#fill    = "ram"
+#ring    = "cpu"
+#glow    = "gpu"

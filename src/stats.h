@@ -59,6 +59,12 @@ typedef struct {
     int  source;                 /* STATS_SRC_* */
     int  enabled;                /* drawn in the pill; toggled from the menu */
     int  available;              /* the machine can answer this at all */
+    /* The value as a share, 0..100, for a readout drawn as a gauge rather
+     * than read ([orb]). Not parsed back out of `value` for ram, whose text
+     * is gigabytes: the share is kept from the sample itself. A custom
+     * command has one when its output starts with a number. */
+    int    has_percent;
+    double percent;
 } StatsItem;
 
 /* Build the item list from the config. Safe to call again on reload: items that

@@ -160,7 +160,7 @@ static int sample_cpu(FwmStats *s, char *out, size_t out_size) {
  * available. NOT total minus free — free excludes the page cache, so it reports
  * a machine with a warm cache as nearly full, which is the classic way to make
  * a memory readout useless. */
-static int sample_ram(char *out, size_t out_size) {
+static int sample_ram(char *out, size_t out_size, double *pct) {
     char buf[2048];
     if (!read_small("/proc/meminfo", buf, sizeof(buf))) return 0;
 
@@ -177,6 +177,7 @@ static int sample_ram(char *out, size_t out_size) {
 
     double used_gb = (double)(total - avail) / (1024.0 * 1024.0);
     snprintf(out, out_size, "%.1fG", used_gb);
+    *pct = 100.0 * (double)(total - avail) / (double)total;
     return 1;
 }
 
@@ -583,6 +584,7 @@ bool stats_tick(FwmStats *s, double dt) {
 
         char value[sizeof(it->pub.value)] = "";
         int have = 0;
+        double ram_pct = 0.0;
         switch (it->pub.source) {
         case STATS_SRC_CPU:
             it->due = BUILTIN_PERIOD_S;
@@ -590,7 +592,8 @@ bool stats_tick(FwmStats *s, double dt) {
             break;
         case STATS_SRC_RAM:
             it->due = BUILTIN_PERIOD_S;
-            have = sample_ram(value, sizeof(value));
+            have = sample_ram(value, sizeof(value), &ram_pct);
+            if (have) { it->pub.has_percent = 1; it->pub.percent = ram_pct; }
             break;
         case STATS_SRC_GPU:
             it->due = BUILTIN_PERIOD_S;
@@ -620,6 +623,19 @@ bool stats_tick(FwmStats *s, double dt) {
             snprintf(it->pub.value, sizeof(it->pub.value), "%s", value);
             changed = 1;
         }
+    }
+
+    /* A share for every readout that starts with a number ("12%", "87%+",
+     * "42"); ram keeps the one it measured, and "↓1.2M" starts with an arrow
+     * and has none. Done here, once a tick, rather than at each of the places
+     * a value is written: a custom command's arrives from poll_command. */
+    for (int i = 0; i < s->count; i++) {
+        StatsItem *p = &s->items[i].pub;
+        if (p->source == STATS_SRC_RAM) continue;
+        char *end = NULL;
+        double v = p->value[0] >= '0' && p->value[0] <= '9' ? strtod(p->value, &end) : 0.0;
+        p->has_percent = end && end != p->value;
+        p->percent = v < 0.0 ? 0.0 : v > 100.0 ? 100.0 : v;
     }
     return changed != 0;
 }

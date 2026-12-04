@@ -1228,6 +1228,49 @@ typedef struct {
     int    custom_count;
 } SidebarConfig;
 
+/* ── orb ─────────────────────────────────────────────────────────────── */
+
+/*
+ * One object that drifts over the wallpaper, under the windows, and says how
+ * the machine is doing ([orb]): a level of liquid, a ring round the edge, a
+ * glow and a number, each wired to a readout by name — the five built-ins of
+ * [stats] or any command defined in the table, like [sidebar]. A readout that
+ * is not a share (net, a temperature with a unit) has no level to draw and is
+ * shown as its text in the middle only.
+ */
+#define ORB_NAME_MAX 16
+
+enum { ORB_CIRCLE = 0, ORB_FLOWER, ORB_SQUIRCLE, ORB_POLYGON, ORB_STAR };
+
+typedef struct { int has; float c[4]; } OrbColor;   /* c: premultiplied, as parse_hex_color */
+
+typedef struct {
+    int    enabled;
+    char   output[32];    /* the monitor it lives on, by name; "" = the primary one */
+    double size;          /* px across, 60..500 */
+    int    shape;         /* ORB_* */
+    int    petals;        /* corners / lobes of a flower, polygon or star, 3..16 */
+    double depth;         /* how far the lobes of a flower or star cut in, 0..0.45 */
+    double spin;          /* degrees a second the shape turns, may be negative */
+    char   fill[ORB_NAME_MAX], ring[ORB_NAME_MAX], glow[ORB_NAME_MAX], center[ORB_NAME_MAX];
+    OrbColor fill_color, ring_color, back_color, border_color, text_color, glow_color;
+    double border_width;  /* px, 0 = none */
+    double ring_width;    /* px */
+    double opacity;       /* 0..1, the whole object */
+    int    waves;         /* 1..3 surfaces of the liquid, each a shade lighter */
+    double wave_amp;      /* px */
+    double wave_len;      /* share of the size one crest takes, 0.2..2 */
+    double wave_speed;    /* crests a second, 0 = a still surface */
+    int    drift;         /* 0: stands still where it was put */
+    double speed;         /* px/s it keeps up while weightless */
+    double gravity;       /* px/s^2 pulling it down; 0 = weightless */
+    double bounce;        /* 0..1 of its speed kept off a wall; with gravity only */
+    double slosh;         /* 0..2 how far the liquid tips when it is knocked */
+    char   font[SIDEBAR_FONT_MAX];  /* family and style; the size is the orb's own */
+    StatsCustom custom[STATS_MAX_ITEMS];
+    int    custom_count;
+} OrbConfig;
+
 /* ── wallpaper / parallax ────────────────────────────────────────────── */
 
 /*
@@ -1603,6 +1646,7 @@ typedef struct {
     MixerConfig     mixer;
     StatsConfig     stats;
     SidebarConfig   sidebar;
+    OrbConfig       orb;
     KeyBind        *keys;
     int             key_count;
     ConfigMode      modes[CONFIG_MAX_MODES];

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### An orb that carries the machine's readouts
+
+`[orb]`: one object drifting over the wallpaper, under the windows. A level of
+wavy liquid shows one readout, a ring round its edge another, a halo that
+turns hot a third, and a number in the middle a fourth. The shape (circle,
+flower, squircle, polygon, star), every colour, the waves and the motion are
+options. Off by default; it is a picture the compositor moves, not a physics
+body, so it never pushes a window. See docs/configuration.md#orb.
+
 ### Restart without losing the session
 
 A new action, `RESTART`, brings fwm down and straight back up from the binary

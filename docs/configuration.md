@@ -1419,6 +1419,64 @@ screen wraps.
 
 Pairs with `[stats] enabled = false`, which takes the tray's pill away.
 
+## orb
+
+An object that drifts over the wallpaper, under the windows, and says how the
+machine is doing: a level of liquid, a ring round its edge, a glow and a number.
+Off by default. It is a picture the compositor moves, not a physics body — it
+does not push windows and a tiling desktop is not disturbed by it. While it
+moves it keeps the frame loop running (set `drift = false`, `spin = 0` and
+`wave_speed = 0` and it idles again).
+
+```toml
+[orb]
+enabled = true
+output  = ""             # which monitor, by name (`fwmctl outputs`); "" = the primary one
+size    = 140            # px across, 60..500
+shape   = "flower"       # circle | flower | squircle | polygon | star
+petals  = 8              # lobes or corners, 3..16
+depth   = 0.08           # how far a flower's or star's lobes cut in, 0..0.45
+spin    = 0              # degrees a second the shape turns
+
+fill    = "ram"          # the level of liquid
+ring    = "cpu"          # the arc round the edge, from the top, clockwise
+glow    = "gpu"          # the halo: calm, then hot as the readout climbs
+center  = "cpu"          # the number in the middle; any readout, as text
+
+fill_color   = "#7aa2f7" # unset: the palette's accent, so it follows the wallpaper
+ring_color   = "#7aa2f7"
+back_color   = "#1a1b26aa"
+border_color = "#c0caf555"
+text_color   = "#c0caf5"
+glow_color   = "#ff6a3d" # what the halo turns into at 100%
+border_width = 2
+ring_width   = 6
+opacity      = 1.0
+font         = "sans Bold"   # family and style; the size is the orb's own
+
+waves      = 2           # surfaces of the liquid, 1..3, each fainter
+wave_amp   = 6           # px
+wave_len   = 0.8         # share of the size one crest takes
+wave_speed = 0.35        # crests a second; 0 = a still surface
+slosh      = 1.0         # how far a knock tips the liquid, 0..2
+
+drift   = true
+speed   = 20             # px/s it keeps while weightless
+gravity = 0              # px/s^2 down; with it, it falls and bounces
+bounce  = 0.8            # share of its speed kept off a wall (with gravity)
+
+temp = "sensors | awk '/Tctl/ {print $2+0}'"   # a command of its own
+```
+
+`fill`, `ring` and `glow` need a readout that is a share of something: `cpu`,
+`ram`, `gpu`, `bat`, or a command whose output **starts with a number** (0..100;
+`42` and `42%` both do). `net` and anything that starts with a letter has no
+level to draw, and that slot is left out; `center` takes any readout as text.
+An empty string turns a slot off. A name that is neither built in nor defined in
+the table is reported as a config problem. Commands run the way
+[`[sidebar]`](#sidebar)'s do. The orb lives on `output` — the primary monitor when
+it is empty or names one that is not plugged in — and stays below the tray.
+
 ## liquids
 
 Experimental. A liquid on the desktop, poured from a bucket: the modes menu's

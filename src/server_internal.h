@@ -300,6 +300,9 @@ void server_grass_sync(FwmServer *server);
  * monitor's column, sample the readouts for `dt` seconds and repaint whatever
  * changed. Called from the tick. */
 void server_sidebar_sync(FwmServer *server, double dt);
+/* [orb]: built while it is on, dropped when it is off, moved and repainted
+ * once a tick on the first monitor that is up. */
+void server_orb_sync(FwmServer *server, double dt);
 
 /* ── server_space.c ───────────────────────────────────────────────────── */
 /* The solar-system wallpaper. Picked like an image (FWM_SPACE_PICK through

@@ -1536,6 +1536,46 @@ static void test_wallpaper_outputs(void) {
     unlink(b);
 }
 
+static void test_orb(void) {
+    CASE("[orb] is off, and wired to ram / cpu / gpu, until asked");
+    const char *p = write_config("[binds]\n\"super+q\" = \"killclient\"\n");
+    FwmConfig cfg;
+    config_load(&cfg, p);
+    CHECK_INT(cfg.orb.enabled, 0);
+    CHECK_STR(cfg.orb.fill, "ram");
+    CHECK_STR(cfg.orb.ring, "cpu");
+    CHECK_STR(cfg.orb.glow, "gpu");
+    config_free(&cfg);
+    drop_config();
+
+    CASE("[orb] takes a shape, colours and a command of its own");
+    p = write_config(
+        "[binds]\n\"super+q\" = \"killclient\"\n"
+        "[orb]\nenabled = true\nshape = \"star\"\npetals = 5\n"
+        "ring = \"temp\"\ntemp = \"echo 40\"\nfill_color = \"#ff0000\"\n");
+    config_load(&cfg, p);
+    CHECK_INT(cfg.error_count, 0);
+    CHECK_INT(cfg.orb.shape, ORB_STAR);
+    CHECK_INT(cfg.orb.petals, 5);
+    CHECK_INT(cfg.orb.fill_color.has, 1);
+    CHECK_INT(cfg.orb.custom_count, 1);
+    CHECK_STR(cfg.orb.ring, "temp");
+    config_free(&cfg);
+    drop_config();
+
+    CASE("[orb] reports a misspelt shape and an unknown readout, and keeps working");
+    p = write_config(
+        "[binds]\n\"super+q\" = \"killclient\"\n"
+        "[orb]\nshape = \"hexagon\"\nfill = \"nope\"\nsize = 9999\n");
+    config_load(&cfg, p);
+    CHECK_INT(cfg.error_count, 2);
+    CHECK_INT(cfg.orb.shape, ORB_CIRCLE);
+    CHECK_STR(cfg.orb.fill, "ram");
+    CHECK_DBL(cfg.orb.size, 500.0, 0.001);
+    config_free(&cfg);
+    drop_config();
+}
+
 static void test_stats(void) {
     /* Four, not five: `bat` is in the default pill because a machine without a
      * battery drops the readout entirely, while `net` is available everywhere
@@ -1994,6 +2034,7 @@ int main(void) {
     test_outputs();
     test_wallpaper_outputs();
     test_stats();
+    test_orb();
     test_idle();
     test_clipboard();
     test_battery();
