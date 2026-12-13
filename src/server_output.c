@@ -1645,7 +1645,22 @@ static void output_leave_layout(FwmServer *server, FwmOutput *out) {
 
 static void output_join_layout(FwmServer *server, FwmOutput *out) {
     const ConfigOutput *cfg = config_find_output(&server->config, out->wlr_output->name);
-    if (cfg && cfg->have_pos)
+    /* Re-adding a monitor where it already stands still fires the layout's
+     * change event, and that rebuilds every monitor's wallpaper, grass and tray
+     * on this thread. A reload goes through here for every screen. */
+    struct wlr_output_layout_output *cur =
+        wlr_output_layout_get(server->output_layout, out->wlr_output);
+    bool in_place = false;
+    if (cur && cfg && cfg->have_pos)
+        in_place = !cur->auto_configured && cur->x == cfg->x && cur->y == cfg->y;
+    else if (cur && out->manual_pos)
+        in_place = !cur->auto_configured && cur->x == out->manual_x && cur->y == out->manual_y;
+    else if (cur)
+        in_place = cur->auto_configured;
+
+    if (in_place)
+        ;
+    else if (cfg && cfg->have_pos)
         wlr_output_layout_add(server->output_layout, out->wlr_output, cfg->x, cfg->y);
     else if (out->manual_pos)
         wlr_output_layout_add(server->output_layout, out->wlr_output,
@@ -1977,6 +1992,25 @@ static void output_apply_mode_config(FwmServer *server, FwmOutput *out) {
                           "support it", cfg->name);
         setup.have_adaptive_sync = 0;
     }
+
+    /* What the screen is already running is not asked for again. Every reload
+     * used to re-commit the same 1920x1080@180 and scale to DP-2: a modeset on
+     * the hardware, and a layout change that rebuilt every monitor's wallpaper
+     * on the compositor's thread — the stall super+shift+r was known for. */
+    struct wlr_output *wo = out->wlr_output;
+    if (setup.have_mode) {
+        struct wlr_output_mode *m =
+            output_pick_mode(wo, setup.mode_w, setup.mode_h, setup.mode_refresh);
+        if (m ? m == wo->current_mode
+              : (wo->width == setup.mode_w && wo->height == setup.mode_h &&
+                 (setup.mode_refresh <= 0 || abs(wo->refresh - setup.mode_refresh) <= 1000)))
+            setup.have_mode = 0;
+    }
+    if (setup.have_scale && fabs(wo->scale - setup.scale) < 1e-4) setup.have_scale = 0;
+    if (setup.have_transform && (int)wo->transform == setup.transform) setup.have_transform = 0;
+    if (setup.have_adaptive_sync &&
+        (wo->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED) == (setup.adaptive_sync != 0))
+        setup.have_adaptive_sync = 0;
 
     if (!setup.have_mode && !setup.have_scale && !setup.have_transform &&
         !setup.have_adaptive_sync && !setup.have_allow_tearing) return;

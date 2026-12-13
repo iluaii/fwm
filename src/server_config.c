@@ -989,8 +989,9 @@ void server_palette_sync(FwmServer *server) {
  * per-option apply hook, is a second place to forget about.
  *
  * rebuild_wallpaper is a parameter rather than always-on because rebuilding
- * decodes the image from disk: fine once per reload, far too expensive for a
- * knob someone is dragging through a range. */
+ * decodes the image from disk: far too expensive for a knob someone is
+ * dragging through a range, and wasted on a reload that did not touch the
+ * wallpaper — see wallpaper_snap. */
 void server_apply_config(FwmServer *server, int rebuild_wallpaper) {
     /* A reload re-reads the file, which knows nothing about which screen the
      * palette came from; point it back at the active one before the colours
@@ -1040,39 +1041,17 @@ void server_apply_config(FwmServer *server, int rebuild_wallpaper) {
      * switched on at runtime. */
     server_sun_apply(server);
 
-    /* Wallpaper layers are baked at load time, so rebuild them wholesale. */
-    if (rebuild_wallpaper) {
-        FwmOutput *out;
-        wl_list_for_each(out, &server->outputs, link) {
-            server_wallpaper_cancel_job(out);
-            server_wallpaper_settle(out);
-            if (out->wallpaper) {
-                wallpaper_destroy(out->wallpaper);
-                out->wallpaper = NULL;
-            }
-            /* Unconditionally, because "no [[wallpaper]]" is a wallpaper now:
-             * a reload that deletes the last layer has to end up with the
-             * generated landscape rather than with a black screen, and one
-             * that turns [wallpaper_gen] off has to end up with the black
-             * screen. wallpaper_create decides which. */
-            out->wallpaper = wallpaper_create(server->layer_background, &server->config,
-                                              out->wlr_output->name,
-                                              out->box.width, out->box.height,
-                                              server->wlr_renderer);
-            if (out->wallpaper) {
-                wallpaper_set_origin(out->wallpaper, out->box.x, out->box.y);
-                wallpaper_update(out->wallpaper, out->camera_x);
-            }
-            if (out->grass) grass_raise(out->grass);
-        }
-        /* A reload that drops a video wallpaper releases the same hundreds of
-         * MB as picking a new one, and takes the same cut-not-fade path. */
-        server_reclaim_memory();
-    }
-
     /* Monitors may have moved, been turned off, or been pointed at another
      * desktop. Before the tiling below, which is sized to a screen. */
     server_outputs_apply_config(server);
+
+    /* After the monitors, so the new set is cut to the size they have now.
+     * Through the picker's path: the decode runs on a worker and the old
+     * wallpaper stays until the new one is mounted. Rebuilding here on the
+     * compositor's thread cost ~0.5 s a layer and froze every reload. An
+     * unchanged "no [[wallpaper]]" still comes back as the generated landscape
+     * or the black screen — wallpaper_create decides which. */
+    if (rebuild_wallpaper) wallpaper_rebuild_showing(server, NULL);
 
     /* The shape of the next split — [tiling] split_ratio and force_split.
      * Existing splits keep the ratio they were made with, the same as they keep
@@ -1104,6 +1083,73 @@ void server_apply_config(FwmServer *server, int rebuild_wallpaper) {
     server_settings_notify(server);
 }
 
+/* What the wallpaper is made of, kept across a reload to tell whether it has
+ * to be rebuilt at all. Most reloads are for a bind or a colour; rebuilding
+ * every monitor's set for them re-decoded every image and cut the screen over
+ * to a copy of itself. The mtimes catch an image edited in place, which the
+ * paths alone would not. */
+typedef struct {
+    WallpaperLayer *layers;
+    time_t         *mtimes;
+    int             count;
+    int             gen;
+    SunConfig       sun;   /* the generated landscape lights itself from it */
+} WallpaperSnap;
+
+static void wallpaper_snap_mtimes(const WallpaperLayer *layers, int n, time_t *out) {
+    for (int i = 0; i < n; i++) {
+        struct stat st;
+        out[i] = stat(layers[i].path, &st) == 0 ? st.st_mtime : 0;
+    }
+}
+
+static void wallpaper_snap_take(WallpaperSnap *sn, const FwmConfig *cfg) {
+    memset(sn, 0, sizeof(*sn));
+    sn->count = cfg->wallpaper_count;
+    sn->gen   = cfg->wallpaper_gen;
+    sn->sun   = cfg->sun;
+    if (sn->count <= 0) return;
+    sn->layers = malloc(sn->count * sizeof(*sn->layers));
+    sn->mtimes = malloc(sn->count * sizeof(*sn->mtimes));
+    if (!sn->layers || !sn->mtimes) {
+        /* Unknown is "changed": a needless rebuild beats a stale wallpaper. */
+        free(sn->layers);
+        free(sn->mtimes);
+        sn->layers = NULL;
+        sn->mtimes = NULL;
+        sn->count = -1;
+        return;
+    }
+    memcpy(sn->layers, cfg->wallpapers, sn->count * sizeof(*sn->layers));
+    wallpaper_snap_mtimes(sn->layers, sn->count, sn->mtimes);
+}
+
+static bool wallpaper_snap_changed(const WallpaperSnap *sn, const FwmConfig *cfg) {
+    if (sn->count != cfg->wallpaper_count) return true;
+    /* The generated landscape is the only thing that reads these, and only
+     * when there are no layers. memcmp may see padding as a change, which
+     * costs a rebuild and nothing else. */
+    if (sn->count == 0)
+        return sn->gen != cfg->wallpaper_gen ||
+               (sn->gen && memcmp(&sn->sun, &cfg->sun, sizeof(sn->sun)) != 0);
+    for (int i = 0; i < sn->count; i++) {
+        const WallpaperLayer *a = &sn->layers[i], *b = &cfg->wallpapers[i];
+        if (strcmp(a->path, b->path) != 0 || strcmp(a->output, b->output) != 0 ||
+            a->fit != b->fit || a->pan_crop != b->pan_crop ||
+            a->zoom != b->zoom || a->fps != b->fps)
+            return true;
+        struct stat st;
+        time_t m = stat(b->path, &st) == 0 ? st.st_mtime : 0;
+        if (m != sn->mtimes[i]) return true;
+    }
+    return false;
+}
+
+static void wallpaper_snap_free(WallpaperSnap *sn) {
+    free(sn->layers);
+    free(sn->mtimes);
+}
+
 void server_reload_config(FwmServer *server) {
     /* Held-key repeat points into config.keys[].action, which is about to be
      * freed — disarm it before the old config goes away. */
@@ -1121,6 +1167,9 @@ void server_reload_config(FwmServer *server) {
         cairo_overlay_destroy(server->hints_buffer);
         server->hints_buffer = NULL;
     }
+
+    WallpaperSnap wp_before;
+    wallpaper_snap_take(&wp_before, &server->config);
 
     char path[512];
     server_config_path(path, sizeof(path));
@@ -1159,7 +1208,9 @@ void server_reload_config(FwmServer *server) {
 
     /* Rereading the file also discards any `fwmctl set` overrides — the file
      * is the source of truth, and this is the documented way back to it. */
-    server_apply_config(server, 1);
+    bool wp_changed = wallpaper_snap_changed(&wp_before, &server->config);
+    wallpaper_snap_free(&wp_before);
+    server_apply_config(server, wp_changed);
 
     /* Surface whatever the new file got wrong straight away. */
     if (server->config.error_count > 0) {
