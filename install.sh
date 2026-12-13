@@ -11,9 +11,10 @@
 # as well.
 #
 # Supported package managers: pacman (Arch), apt (Debian/Ubuntu),
-# dnf (Fedora), xbps (Void). Box2D v3 and wlroots 0.20 are built from
-# source when the distro does not ship them — Debian's libbox2d-dev is
-# 2.4, and only some releases carry the 0.20 branch of wlroots.
+# dnf (Fedora), xbps (Void), emerge (Gentoo). Box2D v3 and wlroots 0.20
+# are built from source when the distro does not ship them — Debian's
+# libbox2d-dev is 2.4, and only some releases carry the 0.20 branch of
+# wlroots.
 
 set -eu
 
@@ -102,6 +103,58 @@ install_deps() {
             warn "enable seatd before starting fwm from a TTY:"
             warn "  $SUDO ln -s /etc/sv/seatd /var/service"
             warn "  $SUDO usermod -aG _seatd \$USER   (then re-login)"
+        fi
+    elif command -v emerge >/dev/null 2>&1; then
+        msg "Installing dependencies (emerge/Gentoo)"
+        # wlroots' X flag is off unless the profile sets it (desktop does), and
+        # cmake refuses a wlroots without Xwayland only after portage has spent
+        # the time compiling it.
+        local out
+        if ! out=$(emerge --ignore-default-opts --color=n --pretend --nodeps \
+            --verbose gui-libs/wlroots:0.20 2>&1); then
+            warn "portage cannot resolve gui-libs/wlroots:0.20 — see why with:"
+            warn "  emerge --pretend --verbose gui-libs/wlroots:0.20"
+            exit 1
+        fi
+        if ! printf '%s\n' "$out" | grep -Eq 'USE="([^"]* )?X[*%]*[ "]'; then
+            warn "gui-libs/wlroots:0.20 would be built without USE=X, which fwm needs"
+            warn "for Xwayland. Add this line to /etc/portage/package.use, then re-run:"
+            warn "  gui-libs/wlroots X"
+            exit 1
+        fi
+        # gcc and make are @system, and naming them would record them in
+        # @world. --changed-use, because a wlroots already installed without X
+        # has to be rebuilt, not skipped.
+        if ! $SUDO emerge --changed-use \
+            dev-build/cmake dev-util/pkgconf dev-vcs/git \
+            dev-build/meson dev-build/ninja \
+            dev-libs/wayland gui-libs/wlroots:0.20 x11-libs/libxkbcommon \
+            x11-libs/cairo x11-libs/pango x11-libs/gdk-pixbuf \
+            media-video/ffmpeg x11-base/xwayland
+        then
+            warn "emerge failed — fix what it reports above, then re-run this script"
+            exit 1
+        fi
+        # [sound] needs libpulse; pipewire[sound-server] does not pull it in.
+        if portageq has_version / 'media-video/pipewire[sound-server]' \
+            || portageq has_version / media-sound/pulseaudio-daemon; then
+            if ! $SUDO emerge --noreplace media-libs/libpulse; then
+                warn "media-libs/libpulse not installed — [sound] will be disabled"
+            fi
+        else
+            warn "no PipeWire sound server or PulseAudio installed — [sound] will be disabled"
+        fi
+        # OpenRC without elogind: wlroots needs the seatd daemon, which the
+        # ebuild installs only with USE=server.
+        if [ -d /run/openrc ] && ! pgrep -x elogind-daemon >/dev/null 2>&1 \
+            && [ ! -S /run/seatd.sock ]; then
+            warn "no elogind or seatd running — enable seatd before starting fwm from a TTY:"
+            if [ ! -e /etc/init.d/seatd ]; then
+                warn "  add 'sys-auth/seatd server' to /etc/portage/package.use, then"
+                warn "  $SUDO emerge --oneshot sys-auth/seatd"
+            fi
+            warn "  $SUDO rc-update add seatd default && $SUDO rc-service seatd start"
+            warn "  $SUDO usermod -aG seat \$USER   (then re-login)"
         fi
     else
         warn "unknown package manager — install deps manually:"
