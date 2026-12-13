@@ -366,6 +366,8 @@ col_active        = "#89b4fa"     # "#RRGGBB" or "#RRGGBBAA"
 col_inactive      = "#45475a"
 fade_in_ms        = 260.0         # window open fade; 0 disables
 wallpaper_fade_ms = 420.0         # wallpaper cross-fade; 0 = instant cut
+wallpaper_transition = "random"   # how a picked wallpaper takes over, see below
+wallpaper_transition_ms = 1100.0  # length of the shader transitions
 tray_opacity      = 0.92          # tray island fill alpha
 tray_yield        = false         # hide the strip where a bar reserved the top
 launcher_opacity  = 0.92
@@ -375,6 +377,29 @@ tint_strength     = 0.4           # 0..1, only with color_source = "wallpaper"
 inactive_opacity  = 0.92          # how much of itself an unfocused window keeps
 dim_ms            = 140.0         # how long the dim takes; 0 = a cut
 ```
+
+`wallpaper_transition` is the change from one wallpaper to the next when one is
+picked. The picture is decoded off the compositor's thread first, so nothing
+stops while a big image loads: the old wallpaper simply stays until the new one
+is ready, and then:
+
+| Value | What happens |
+|---|---|
+| `"random"` | one of the shader effects below, never the same twice running (default) |
+| `"fade"` | the plain cross-fade, over `wallpaper_fade_ms` |
+| `"ripple"` | a wave runs out from the pointer, bending both pictures, with the new one behind it |
+| `"burn"` | the old picture burns away along noise; the embers are the new accent |
+| `"develop"` | the new picture comes up like a print, from its own highlights down to its shadows |
+| `"shatter"` | the old picture breaks into shards that turn over, outward from the pointer |
+| `"vortex"` | a whirlpool twists the old picture in and unwinds the new one out |
+| `"glitch"` | bands tear and swap over, the channels split, blocks flash in the accent |
+
+Every effect starts where the pointer is (the middle when it is on another
+screen), takes the accent of the new palette, and reads the pictures
+themselves, so the same effect looks different on every pair of images. They
+need the GLES2 renderer; elsewhere, and after a GPU reset, the change is the
+fade. `fwmctl set decor.wallpaper_transition` takes the number of the row
+(0 = random … 7 = glitch).
 
 `tray_yield` is what lets an external bar **replace** the status strip rather
 than stack with it: on a monitor where a layer-shell client reserved space along

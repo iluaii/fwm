@@ -33,7 +33,36 @@ typedef struct FwmWallpaper FwmWallpaper;
  * layers that belong to it are built, so two screens can carry two different
  * wallpapers out of one array. NULL takes the un-named layers. */
 FwmWallpaper *wallpaper_create(struct wlr_scene_tree *parent, const FwmConfig *cfg,
-                               const char *output, int screen_w, int screen_h);
+                               const char *output, int screen_w, int screen_h,
+                               struct wlr_renderer *renderer);
+
+/* The same build in three steps, so the slow one can leave the compositor's
+ * thread: picking a large PNG cost a second or two of frozen session.
+ *
+ *   wallpaper_prep_new    compositor thread: copies what it needs of `cfg`
+ *   wallpaper_prep_run    ANY thread: decodes and draws; touches nothing else
+ *   wallpaper_prep_mount  compositor thread: into the scene, as _create would
+ *
+ * _new answers NULL where there is nothing to prepare — no [[wallpaper]] at
+ * all, which is the generated landscape's case and stays on wallpaper_create.
+ * The prep is the caller's to free after mounting, or instead of it. */
+typedef struct WallpaperPrep WallpaperPrep;
+WallpaperPrep *wallpaper_prep_new(const FwmConfig *cfg, const char *output,
+                                  int screen_w, int screen_h);
+void wallpaper_prep_run(WallpaperPrep *p);
+FwmWallpaper *wallpaper_prep_mount(WallpaperPrep *p, struct wlr_scene_tree *parent,
+                                   struct wlr_renderer *renderer);
+void wallpaper_prep_free(WallpaperPrep *p);
+
+/* Show or hide every layer — a transition draws the set itself meanwhile. */
+void wallpaper_set_visible(FwmWallpaper *wp, bool visible);
+
+/* The set as the screen shows it at the current camera, composited into
+ * `dst` (screen-sized). False when it cannot be: no full-size copy of a layer
+ * (a GPU reset took it), or the pass would not run. */
+struct wlr_buffer;
+bool wallpaper_compose(FwmWallpaper *wp, struct wlr_renderer *renderer,
+                       struct wlr_buffer *dst);
 
 /* Reposition every layer for the current horizontal camera offset. */
 /* Move the whole set onto its monitor, in layout coordinates. The layers are

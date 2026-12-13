@@ -182,6 +182,12 @@ void server_kill_stats_menu(FwmServer *server);
 /* Flip sensor `row` on or off. Returns 1 if anything changed. */
 int server_stats_menu_click(FwmServer *server, int row);
 void server_state_apply_wallpaper(FwmServer *server);
+
+/* Finish a change of wallpaper in progress on this monitor (effect, fade):
+ * the new set shown, the old one gone. */
+void server_wallpaper_settle(FwmOutput *out);
+/* Drop a pick still decoding for this monitor; it is discarded when done. */
+void server_wallpaper_cancel_job(FwmOutput *out);
 /* The modes menu's choices, remembered across restarts in
  * ~/.local/state/fwm/modes. Applied over the config after every load; saved the
  * moment one of them is clicked. */

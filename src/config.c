@@ -542,6 +542,10 @@ int parse_hex_color(const char *s, float out[4]) {
     return 1;
 }
 
+const char *const wallpaper_transition_names[WALLPAPER_TRANSITION_COUNT] = {
+    "random", "fade", "ripple", "burn", "develop", "shatter", "vortex", "glitch",
+};
+
 static void load_decor(toml_table_t *root, FwmConfig *cfg) {
     DecorConfig *dc = &cfg->decor;
     dc->border_width = 2;
@@ -549,6 +553,8 @@ static void load_decor(toml_table_t *root, FwmConfig *cfg) {
     parse_hex_color("#3b4261", dc->col_inactive); /* muted slate */
     dc->fade_in_ms = 260.0;
     dc->wallpaper_fade_ms = 420.0;
+    dc->wallpaper_transition = WALLPAPER_TRANSITION_RANDOM;
+    dc->wallpaper_transition_ms = 1100.0;
     dc->tray_opacity = 0.92;
     dc->tray_yield = 0;
     dc->launcher_opacity = 0.92;
@@ -580,6 +586,19 @@ static void load_decor(toml_table_t *root, FwmConfig *cfg) {
     }
     LOAD_DOUBLE(tbl, "fade_in_ms", dc->fade_in_ms);
     LOAD_DOUBLE(tbl, "wallpaper_fade_ms", dc->wallpaper_fade_ms);
+    LOAD_DOUBLE(tbl, "wallpaper_transition_ms", dc->wallpaper_transition_ms);
+    if (dc->wallpaper_transition_ms < 0.0) dc->wallpaper_transition_ms = 0.0;
+    d = toml_string_in(tbl, "wallpaper_transition");
+    if (d.ok) {
+        int found = -1;
+        for (int i = 0; i < WALLPAPER_TRANSITION_COUNT; i++)
+            if (strcmp(d.u.s, wallpaper_transition_names[i]) == 0) found = i;
+        if (found >= 0) dc->wallpaper_transition = found;
+        else config_report_error(cfg, "[decor] wallpaper_transition: unknown value \"%s\" "
+                                      "(use random, fade, ripple, burn, develop, shatter, "
+                                      "vortex or glitch)", d.u.s);
+        free(d.u.s);
+    }
     d = toml_string_in(tbl, "icon_theme");
     if (d.ok) { snprintf(dc->icon_theme, sizeof(dc->icon_theme), "%s", d.u.s); free(d.u.s); }
     d = toml_string_in(tbl, "color_source");
@@ -2772,6 +2791,8 @@ void config_load(FwmConfig *cfg, const char *path) {
     parse_hex_color("#3b4261", cfg->decor.col_inactive);
     cfg->decor.fade_in_ms = 260.0;
     cfg->decor.wallpaper_fade_ms = 420.0;
+    cfg->decor.wallpaper_transition = WALLPAPER_TRANSITION_RANDOM;
+    cfg->decor.wallpaper_transition_ms = 1100.0;
     cfg->decor.tray_opacity = 0.92;
     cfg->decor.tray_yield = 0;
     cfg->decor.launcher_opacity = 0.92;

@@ -224,6 +224,13 @@ col_inactive = "#3b4261"
 fade_in_ms   = 260.0
 # Cross-fade when the wallpaper is swapped at runtime (picker); 0 = instant cut.
 wallpaper_fade_ms = 420.0
+# How a picked wallpaper takes over: "random" (default), "fade" (the cross-fade
+# above), or a shader effect — "ripple", "burn", "develop", "shatter",
+# "vortex", "glitch". The effects start at the pointer and take the new
+# wallpaper's colours; without GLES2 they fall back on the fade.
+wallpaper_transition = "random"
+# Length of the shader effects, ms.
+wallpaper_transition_ms = 1100.0
 # Island fill opacity (0..1), separate for the tray bar and the app launcher.
 tray_opacity     = 0.92
 # Let an external bar REPLACE the status strip instead of stacking with it. On a

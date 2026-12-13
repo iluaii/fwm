@@ -42,6 +42,7 @@
 #include "glass.h"
 #include "star_draw.h"
 #include "space_draw.h"
+#include "wptrans.h"
 #include "expo.h"
 #include "group.h"
 #include "shadow.h"
@@ -92,7 +93,11 @@ static int test_action_cb(void *data) {
     FwmServer *server = data;
     if (server->test_action) {
         wlr_log(WLR_INFO, "FWM_TEST_ACTION: %s", server->test_action);
-        server_dispatch_action(server, server->test_action);
+        /* The picker is the only way to set a wallpaper, and it takes a key. */
+        if (strncmp(server->test_action, "set_wallpaper:", 14) == 0)
+            server_set_wallpaper(server, server->test_action + 14);
+        else
+            server_dispatch_action(server, server->test_action);
         free(server->test_action);
         server->test_action = NULL;
     }
@@ -380,8 +385,18 @@ static void server_animate(FwmServer *server) {
         wallpaper_present(wo->wallpaper);
         wallpaper_present(wo->wallpaper_prev);
 
+        // Shader transition: the effect draws both sets until it is over,
+        // and then the new one is simply shown.
+        if (wo->wallpaper_trans) {
+            if (wptrans_frame(wo->wallpaper_trans, wo->wallpaper_prev,
+                              wo->wallpaper, dt) != 1) {
+                wlr_log(WLR_DEBUG, "wallpaper on %s: transition over", wo->wlr_output->name);
+                server_wallpaper_settle(wo);
+                server_reclaim_memory();
+            }
+        }
         // Wallpaper cross-fade: drop the outgoing set once the new one is opaque.
-        if (wo->wallpaper_prev && wallpaper_fade_tick(wo->wallpaper, dt)) {
+        else if (wo->wallpaper_prev && wallpaper_fade_tick(wo->wallpaper, dt)) {
             wallpaper_destroy(wo->wallpaper_prev);
             wo->wallpaper_prev = NULL;
             /* The fade is over and nothing is animating on the next frame
@@ -520,7 +535,8 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
         output->server->interactive.cam_output = NULL;
         output->server->interactive.cam_have = 0;
     }
-    if (output->wallpaper_prev) wallpaper_destroy(output->wallpaper_prev);
+    server_wallpaper_cancel_job(output);
+    server_wallpaper_settle(output);
     if (output->wallpaper) wallpaper_destroy(output->wallpaper);
     if (output->grass) grass_destroy(output->grass);
     sidebar_destroy(output->sidebar);
@@ -1284,10 +1300,8 @@ static void world_reflow(FwmServer *server, int old_w, int old_h) {
 /* This monitor's wallpaper, built for its size and panned by its camera. */
 static void output_build_wallpaper(FwmOutput *out) {
     FwmServer *server = out->server;
-    if (out->wallpaper_prev) {
-        wallpaper_destroy(out->wallpaper_prev);
-        out->wallpaper_prev = NULL;
-    }
+    server_wallpaper_cancel_job(out);
+    server_wallpaper_settle(out);
     if (out->wallpaper) {
         wallpaper_destroy(out->wallpaper);
         out->wallpaper = NULL;
@@ -1297,7 +1311,8 @@ static void output_build_wallpaper(FwmOutput *out) {
      * the generator is off too, so there is still nothing to check here. */
     out->wallpaper = wallpaper_create(server->layer_background, &server->config,
                                       out->wlr_output->name,
-                                      out->box.width, out->box.height);
+                                      out->box.width, out->box.height,
+                                      server->wlr_renderer);
     if (!out->wallpaper) return;
     /* Its own strip of the scene, moved onto this monitor. The layers are laid
      * out from 0,0 like every other screen-sized thing. */
@@ -1604,10 +1619,8 @@ static void output_leave_layout(FwmServer *server, FwmOutput *out) {
      * pointer to it and are laid out against a box that is about to be zero. */
     layer_output_gone(server, out->wlr_output);
     server_wrap_slide_stop(server, out);
-    if (out->wallpaper_prev) {
-        wallpaper_destroy(out->wallpaper_prev);
-        out->wallpaper_prev = NULL;
-    }
+    server_wallpaper_cancel_job(out);
+    server_wallpaper_settle(out);
     if (out->wallpaper) {
         wallpaper_destroy(out->wallpaper);
         out->wallpaper = NULL;

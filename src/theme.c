@@ -20,6 +20,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
+#include <pthread.h>
+#include <sys/stat.h>
 
 #include "video.h"
 
@@ -267,7 +269,7 @@ static int accum_video(struct Accum *a, const char *path) {
     return got;
 }
 
-static int sample_wallpaper(const char *path, struct Sampled *out) {
+static int sample_wallpaper_uncached(const char *path, struct Sampled *out) {
     struct Accum acc;
     memset(&acc, 0, sizeof(acc));
 
@@ -358,6 +360,67 @@ static int sample_wallpaper(const char *path, struct Sampled *out) {
     hsv_to_rgb(bh, bs, bv, out->accent);
     out->have_accent = 1;
     return 1;
+}
+
+/* What each picture sampled to, kept for as long as the file is unchanged.
+ *
+ * theme_build derives EVERY monitor's palette, and sampling a picture is a
+ * decode of the whole file — ~150 ms for a 3500px PNG — so picking a
+ * wallpaper on one of three screens used to decode all three again, on the
+ * compositor's thread. Keyed by path, size and mtime: a file edited in place
+ * is sampled afresh. Locked because the wallpaper worker fills it ahead of
+ * time (theme_prefetch). */
+#define SAMPLE_CACHE 16
+static struct {
+    char path[512];
+    off_t size;
+    struct timespec mtime;
+    int ok;
+    struct Sampled s;
+} sample_cache[SAMPLE_CACHE];
+static int sample_cache_next;
+static pthread_mutex_t sample_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int sample_wallpaper(const char *path, struct Sampled *out) {
+    struct stat st;
+    if (!path || stat(path, &st) != 0) return sample_wallpaper_uncached(path, out);
+
+    pthread_mutex_lock(&sample_lock);
+    for (int i = 0; i < SAMPLE_CACHE; i++) {
+        if (strcmp(sample_cache[i].path, path) == 0 && sample_cache[i].size == st.st_size &&
+            sample_cache[i].mtime.tv_sec == st.st_mtim.tv_sec &&
+            sample_cache[i].mtime.tv_nsec == st.st_mtim.tv_nsec) {
+            int ok = sample_cache[i].ok;
+            if (ok) *out = sample_cache[i].s;
+            pthread_mutex_unlock(&sample_lock);
+            return ok;
+        }
+    }
+    pthread_mutex_unlock(&sample_lock);
+
+    /* Sampled unlocked: a decode is long, and two threads sampling the same
+     * file at once only waste the work, they do not corrupt anything. */
+    struct Sampled s;
+    memset(&s, 0, sizeof(s));
+    int ok = sample_wallpaper_uncached(path, &s);
+    if (strlen(path) < sizeof(sample_cache[0].path)) {
+        pthread_mutex_lock(&sample_lock);
+        int i = sample_cache_next;
+        sample_cache_next = (sample_cache_next + 1) % SAMPLE_CACHE;
+        snprintf(sample_cache[i].path, sizeof(sample_cache[i].path), "%s", path);
+        sample_cache[i].size = st.st_size;
+        sample_cache[i].mtime = st.st_mtim;
+        sample_cache[i].ok = ok;
+        sample_cache[i].s = s;
+        pthread_mutex_unlock(&sample_lock);
+    }
+    if (ok) *out = s;
+    return ok;
+}
+
+void theme_prefetch(const char *path) {
+    struct Sampled s;
+    if (path && path[0]) sample_wallpaper(path, &s);
 }
 
 /* ── build ───────────────────────────────────────────────────────────── */

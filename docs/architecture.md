@@ -1,7 +1,7 @@
 # Architecture
 
 For anyone changing the code. fwm is a single-threaded wlroots compositor in C11,
-with four worker threads that never touch compositor state and one hard rule:
+with a few worker threads that never touch compositor state and one hard rule:
 **nothing blocks the event loop**, because fwm *is* the display server and a
 compositor that waits is a session that has stopped.
 
@@ -60,12 +60,13 @@ See [Physics](physics.md) for the model itself.
 
 ## Threads
 
-Four: three for things that block, and one for a computation too long for a
+Three for things that block, and the rest for computations too long for a
 frame. None touches compositor state; each hands over data through a lock or an
 atomic.
 
 | Thread | Why it exists |
 |---|---|
+| Picked wallpaper (`src/bgjob.c`, from `server_config.c`) | decoding and drawing a large PNG is ~0.5 s a layer, and the palette's read of it another 150 ms. One detached thread per pick; the newest pick per screen is mounted when it lands, an older one is thrown away |
 | Video wallpaper decode (`src/video.c`) | libav decode of a clip, into a queue the compositor drains |
 | Audio capture (`src/audio.c`) | `pw_context_new()` **deadlocks** with no sound server running — measured, still stuck after 90s. Everything PipeWire happens off the main thread, setup included |
 | Sound mixer (`src/sound.c`) | `pa_simple_write` parks until the device has room |
@@ -90,7 +91,7 @@ price to pay for turning a feature *off*.
 | Desktops | `expo*.c` (the strip and its 3D view) |
 | Config | `config.c`, `config_binds.c`, `config_set.c`, `toml.c` |
 | State & IPC | `session.c`, `launched.c` (which desktop an application was started from), `ipc.c`, `ipc_events.c`, `server_config.c` (paths, reload, remembered choices) |
-| Wallpaper | `wallpaper.c`, `video.c` |
+| Wallpaper | `wallpaper.c` (decode on a worker, mount in the scene), `video.c`, `wptrans.c` (the shader transitions between two sets), `bgjob.c` (one-off work on a thread, answer back on the loop) |
 | Audio | `audio.c` (capture), `cava.c` (FFT + bars), `sound.c` (mixer), `wav.c` |
 | Light | `sun.c` (where the sun is — arithmetic, no scene), `shadow.c` (what it draws: one shared nine-patch image, nine slices per window) |
 | Glass | `glass.c` (a frosted pane under each of fwm's own panels, cut to the panel's own alpha — no panel describes its shape), `blur.c` (the GLES2 passes that make one) |

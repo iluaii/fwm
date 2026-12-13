@@ -81,4 +81,9 @@ unsigned theme_generation(void);
  * Safe to call again on config reload. */
 void theme_build(FwmConfig *cfg);
 
+/* Sample the picture at `path` now, so the next theme_build finds it done.
+ * Thread-safe: the wallpaper worker calls it next to the decode, which is
+ * what keeps the palette off the compositor's thread when one is picked. */
+void theme_prefetch(const char *path);
+
 #endif /* FWM_THEME_H */

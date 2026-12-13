@@ -42,6 +42,9 @@
 #include "sidebar.h"
 #include "group.h"
 #include "glass.h"
+#include "bgjob.h"
+#include "wptrans.h"
+#include "star_draw.h"
 
 #include <dirent.h>
 #include <stdlib.h>
@@ -654,47 +657,176 @@ void server_state_apply_wallpaper(FwmServer *server) {
     closedir(d);
 }
 
-/* Rebuild the wallpaper of every monitor that shows `layer`, cross-fading from
+/* Finish whatever change of wallpaper this monitor is in the middle of: the
+ * incoming set is shown as it will end, the outgoing one and the effect are
+ * gone. A pick that is still decoding is not touched — see wallpaper_job. */
+void server_wallpaper_settle(FwmOutput *out) {
+    if (!out) return;
+    if (out->wallpaper_trans) {
+        wptrans_destroy(out->wallpaper_trans);
+        out->wallpaper_trans = NULL;
+    }
+    if (out->wallpaper_prev) {
+        wallpaper_destroy(out->wallpaper_prev);
+        out->wallpaper_prev = NULL;
+    }
+    wallpaper_set_visible(out->wallpaper, true);
+}
+
+struct WallpaperJob {
+    FwmServer *server;
+    FwmOutput *out;        /* only looked at while !cancelled */
+    bool cancelled;
+    WallpaperPrep *prep;
+    char sample[512];      /* the picture the palette will be read from */
+    struct timespec t0;
+};
+
+/* The decode of a pick nobody wants any more: the monitor went, the config was
+ * reloaded under it, or a newer pick came. It finishes on its own and is
+ * thrown away. */
+void server_wallpaper_cancel_job(FwmOutput *out) {
+    if (!out || !out->wallpaper_job) return;
+    out->wallpaper_job->cancelled = true;
+    out->wallpaper_job = NULL;
+}
+
+/* `wp` replaces what the monitor shows, by the configured transition. */
+static void wallpaper_swap_in(FwmServer *server, FwmOutput *out, FwmWallpaper *wp) {
+    /* A swap still in flight is finished immediately, so rapid picking cannot
+     * pile up wallpapers. */
+    server_wallpaper_settle(out);
+    out->wallpaper_prev = out->wallpaper;
+    out->wallpaper = wp;
+    if (wp) {
+        wallpaper_set_origin(wp, out->box.x, out->box.y);
+        wallpaper_update(wp, out->camera_x);
+    }
+
+    const DecorConfig *dc = &server->config.decor;
+    if (wp && out->wallpaper_prev) {
+        int effect = wptrans_resolve(dc->wallpaper_transition);
+        if (effect != WALLPAPER_TRANSITION_FADE && dc->wallpaper_transition_ms > 0.0) {
+            /* From the pointer when it is on this screen — the picker was
+             * just clicked there — and from the middle otherwise. */
+            double ox = out->box.width / 2.0, oy = out->box.height / 2.0;
+            double cx = server->cursor->x - out->box.x, cy = server->cursor->y - out->box.y;
+            if (cx >= 0 && cy >= 0 && cx < out->box.width && cy < out->box.height) {
+                ox = cx;
+                oy = cy;
+            }
+            const FwmTheme *th = theme_get_output(out->wlr_output->name);
+            FwmWpTrans *t = wptrans_create(server, server->layer_background,
+                                           out->box.width, out->box.height, effect,
+                                           dc->wallpaper_transition_ms, ox, oy, th->accent);
+            if (t) {
+                wptrans_place(t, out->box.x, out->box.y);
+                /* The first frame now, so there is never a frame with the
+                 * effect's node empty and both sets hidden. */
+                if (wptrans_frame(t, out->wallpaper_prev, wp, 0.0) == 1) {
+                    out->wallpaper_trans = t;
+                    wallpaper_set_visible(out->wallpaper_prev, false);
+                    wallpaper_set_visible(wp, false);
+                    wlr_log(WLR_DEBUG, "wallpaper on %s: transition '%s'",
+                            out->wlr_output->name, wallpaper_transition_names[effect]);
+                } else {
+                    wptrans_destroy(t);
+                }
+            }
+        }
+        if (!out->wallpaper_trans)
+            wallpaper_fade_in(wp, dc->wallpaper_fade_ms);
+    }
+    if (out->wallpaper_prev && (!wp || (!out->wallpaper_trans && dc->wallpaper_fade_ms <= 0.0))) {
+        wallpaper_destroy(out->wallpaper_prev);
+        out->wallpaper_prev = NULL;
+        /* Instant cut: the outgoing set is gone right here, so reclaim now.
+         * With a fade it happens in server_animate instead, once the new set
+         * is opaque. */
+        server_reclaim_memory();
+    }
+    /* The new set went in above everything already in the background layer,
+     * grass included — and the solar system, which is drawn over the
+     * wallpaper and has to be put back on top of it. */
+    if (out->space_draw) space_draw_raise(out->space_draw);
+    if (out->grass) grass_raise(out->grass);
+    if (out->star_draw) star_draw_raise(out->star_draw);
+}
+
+static void wallpaper_job_work(void *data) {
+    struct WallpaperJob *job = data;
+    wallpaper_prep_run(job->prep);
+    /* The palette's read of the same file, while we are off the compositor's
+     * thread anyway: theme_build then finds it done. */
+    if (job->sample[0]) theme_prefetch(job->sample);
+}
+
+static void wallpaper_job_done(void *data) {
+    struct WallpaperJob *job = data;
+    if (!job->cancelled) {
+        FwmServer *server = job->server;
+        FwmOutput *out = job->out;
+        out->wallpaper_job = NULL;
+        FwmWallpaper *wp = wallpaper_prep_mount(job->prep, server->layer_background,
+                                                server->wlr_renderer);
+        /* Before the swap: the transition is drawn in the new palette. */
+        theme_build(&server->config);
+        ipc_emit_palette(server->ipc);
+        server_request_tray_redraw(server);
+        wallpaper_swap_in(server, out, wp);
+        server_video_sync(server);
+
+        struct timespec t1;
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        wlr_log(WLR_INFO, "wallpaper on %s ready in %.0f ms", out->wlr_output->name,
+                (t1.tv_sec - job->t0.tv_sec) * 1000.0 + (t1.tv_nsec - job->t0.tv_nsec) / 1e6);
+    }
+    wallpaper_prep_free(job->prep);
+    free(job);
+}
+
+/* Rebuild the wallpaper of every monitor that shows `layer`, changing over from
  * what it had. The monitors that do not show it are left alone: re-decoding
- * another screen's image to fade it into itself is work that buys nothing. */
+ * another screen's image to fade it into itself is work that buys nothing.
+ *
+ * The decode happens on a worker and the change starts when it is done; until
+ * then the old wallpaper simply stays. Only the generated landscape is still
+ * drawn here, where it always was. */
 static void wallpaper_rebuild_showing(FwmServer *server, const WallpaperLayer *layer) {
     FwmOutput *out;
     wl_list_for_each(out, &server->outputs, link) {
         if (layer && !config_wallpaper_on_output(&server->config, layer,
                                                  out->wlr_output->name))
             continue;
+        server_wallpaper_cancel_job(out);
 
-        /* A swap still in flight is finished immediately, so rapid picking
-         * cannot pile up wallpapers. */
-        if (out->wallpaper_prev) {
-            wallpaper_destroy(out->wallpaper_prev);
-            out->wallpaper_prev = NULL;
+        WallpaperPrep *prep = wallpaper_prep_new(&server->config, out->wlr_output->name,
+                                                 out->box.width, out->box.height);
+        if (!prep) {
+            wallpaper_swap_in(server, out,
+                              wallpaper_create(server->layer_background, &server->config,
+                                               out->wlr_output->name,
+                                               out->box.width, out->box.height,
+                                               server->wlr_renderer));
+            continue;
         }
-        out->wallpaper_prev = out->wallpaper;
-        out->wallpaper = wallpaper_create(server->layer_background, &server->config,
-                                          out->wlr_output->name,
-                                          out->box.width, out->box.height);
-        if (out->wallpaper) {
-            wallpaper_set_origin(out->wallpaper, out->box.x, out->box.y);
-            wallpaper_update(out->wallpaper, out->camera_x);
-            if (out->wallpaper_prev)
-                wallpaper_fade_in(out->wallpaper, server->config.decor.wallpaper_fade_ms);
+        struct WallpaperJob *job = calloc(1, sizeof(*job));
+        if (!job) { wallpaper_prep_free(prep); continue; }
+        job->server = server;
+        job->out = out;
+        job->prep = prep;
+        clock_gettime(CLOCK_MONOTONIC, &job->t0);
+        const WallpaperLayer *first = config_wallpaper_first(&server->config,
+                                                             out->wlr_output->name);
+        if (first && server->config.decor.color_source == COLOR_SOURCE_WALLPAPER)
+            snprintf(job->sample, sizeof(job->sample), "%s", first->path);
+        out->wallpaper_job = job;
+        if (!bgjob_run(wl_display_get_event_loop(server->wl_display),
+                       wallpaper_job_work, wallpaper_job_done, job)) {
+            /* No thread to be had: the old way, all of it here. */
+            wallpaper_job_work(job);
+            wallpaper_job_done(job);
         }
-        if (!out->wallpaper || server->config.decor.wallpaper_fade_ms <= 0.0) {
-            if (out->wallpaper_prev) {
-                wallpaper_destroy(out->wallpaper_prev);
-                out->wallpaper_prev = NULL;
-                /* Instant cut: the outgoing set is gone right here, so reclaim
-                 * now. With a fade it happens in server_animate instead, once
-                 * the new set is opaque. */
-                server_reclaim_memory();
-            }
-        }
-        /* The new set went in above everything already in the background
-         * layer, grass included — and the solar system, which is drawn over
-         * the wallpaper and has to be put back on top of it. */
-        if (out->space_draw) space_draw_raise(out->space_draw);
-        if (out->grass) grass_raise(out->grass);
     }
 }
 
@@ -763,21 +895,13 @@ void server_set_wallpaper(FwmServer *server, const char *path) {
     if (server->config.wallpaper_picker_fps > 0.0)
         layer->fps = server->config.wallpaper_picker_fps;
 
-    /* Cross-fade rather than cut: the outgoing set stays underneath (the new
-     * one is created later, so the scene draws it on top) until the fade
-     * ends. */
-    wallpaper_rebuild_showing(server, layer);
-
-    /* Start (or stop) driving video frames for whatever was just built. */
-    server_video_sync(server);
-
     /* The palette may be derived from the image that just changed, and it is
-     * the screen the user is looking at that it should come from. */
+     * the screen the user is looking at that it should come from. It is built
+     * when the picture is ready (wallpaper_job_done), so the colours change
+     * with the image and not a second before it. */
     snprintf(server->config.palette_output, sizeof(server->config.palette_output),
              "%s", output);
-    theme_build(&server->config);
-    ipc_emit_palette(server->ipc);
-    server_request_tray_redraw(server);
+    wallpaper_rebuild_showing(server, layer);
 
     server_state_save_wallpaper(output, path);
     if (output[0]) wlr_log(WLR_INFO, "wallpaper on %s set to %s", output, path);
@@ -920,10 +1044,8 @@ void server_apply_config(FwmServer *server, int rebuild_wallpaper) {
     if (rebuild_wallpaper) {
         FwmOutput *out;
         wl_list_for_each(out, &server->outputs, link) {
-            if (out->wallpaper_prev) {
-                wallpaper_destroy(out->wallpaper_prev);
-                out->wallpaper_prev = NULL;
-            }
+            server_wallpaper_cancel_job(out);
+            server_wallpaper_settle(out);
             if (out->wallpaper) {
                 wallpaper_destroy(out->wallpaper);
                 out->wallpaper = NULL;
@@ -935,7 +1057,8 @@ void server_apply_config(FwmServer *server, int rebuild_wallpaper) {
              * screen. wallpaper_create decides which. */
             out->wallpaper = wallpaper_create(server->layer_background, &server->config,
                                               out->wlr_output->name,
-                                              out->box.width, out->box.height);
+                                              out->box.width, out->box.height,
+                                              server->wlr_renderer);
             if (out->wallpaper) {
                 wallpaper_set_origin(out->wallpaper, out->box.x, out->box.y);
                 wallpaper_update(out->wallpaper, out->camera_x);

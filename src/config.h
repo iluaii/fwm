@@ -243,6 +243,12 @@ typedef struct {
     float col_inactive[4];   /* RGBA 0..1, unfocused windows */
     double fade_in_ms;       /* window fade-in duration; <= 0 disables */
     double wallpaper_fade_ms;/* wallpaper cross-fade duration; <= 0 = instant cut */
+    /* How a picked wallpaper takes over: WALLPAPER_TRANSITION_*. "fade" is
+     * the plain cross-fade over wallpaper_fade_ms; the rest are shaders that
+     * run for wallpaper_transition_ms and fall back on the fade where GLES2
+     * is not to be had. */
+    int    wallpaper_transition;
+    double wallpaper_transition_ms;
     double tray_opacity;     /* island fill alpha 0..1 for the tray bar */
     /* Stand the status strip down on a monitor where a layer-shell panel has
      * reserved space along the top — an external bar replacing it rather than
@@ -270,6 +276,21 @@ enum {
     COLOR_SOURCE_CONFIG    = 0, /* col_active/col_inactive + built-in dark scheme */
     COLOR_SOURCE_WALLPAPER = 1, /* tint + accent derived from the wallpaper image */
 };
+
+enum {
+    WALLPAPER_TRANSITION_RANDOM  = 0, /* one of the shader effects, never twice running */
+    WALLPAPER_TRANSITION_FADE    = 1,
+    WALLPAPER_TRANSITION_RIPPLE  = 2,
+    WALLPAPER_TRANSITION_BURN    = 3,
+    WALLPAPER_TRANSITION_DEVELOP = 4,
+    WALLPAPER_TRANSITION_SHATTER = 5,
+    WALLPAPER_TRANSITION_VORTEX  = 6,
+    WALLPAPER_TRANSITION_GLITCH  = 7,
+    WALLPAPER_TRANSITION_COUNT
+};
+
+/* The names [decor] wallpaper_transition takes, indexed by the enum above. */
+extern const char *const wallpaper_transition_names[WALLPAPER_TRANSITION_COUNT];
 
 /* ── glass ───────────────────────────────────────────────────────────────
  *

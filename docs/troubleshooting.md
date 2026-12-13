@@ -377,7 +377,7 @@ Environment variables, all read at startup:
 | `FWM_DEBUG=1` | wlroots debug logging |
 | `FWM_DEBUG_EFFECTS=1` | frame timings for spin/wobble, once a second while one is running |
 | `FWM_THEME_DEBUG=1` | what the palette was derived from |
-| `FWM_TEST_ACTION=<action>` | dispatch one action ~1.5s after startup |
+| `FWM_TEST_ACTION=<action>` | dispatch one action ~1.5s after startup; `set_wallpaper:<path>` picks a wallpaper as the picker would |
 | `FWM_TEST_GRAVITY=<scale>` | start with gravity on |
 | `FWM_TEST_CAMERA=<n>` | start parked on desktop *n* |
 | `FWM_TEST_CAVA=1`, `FWM_TEST_CAVA_MODE=<mode>` | the visualiser on synthetic audio, for a nested run with nothing playing |

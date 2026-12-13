@@ -130,6 +130,13 @@ typedef struct FwmOutput {
      * camera. */
     struct FwmWallpaper *wallpaper;
     struct FwmWallpaper *wallpaper_prev;  /* outgoing set, alive during a fade */
+    /* The shader effect from wallpaper_prev to wallpaper, while it runs; NULL
+     * means a plain fade (or nothing). */
+    struct FwmWpTrans *wallpaper_trans;
+    /* A picked wallpaper being decoded on a worker (server_config.c). Only
+     * the newest pick per screen is mounted; an older one finishing late is
+     * thrown away. */
+    struct WallpaperJob *wallpaper_job;
     /* The grass along the bottom of THIS monitor: its own width, and rooted on
      * its own bottom edge, which is where the floor of the desktop it shows
      * is. NULL whenever [grass] is off. */

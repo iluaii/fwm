@@ -76,6 +76,8 @@ static const ConfigOption config_option_table[] = {
     { "decor.col_inactive",             CFG_OPT_COLOR,  offsetof(FwmConfig, decor.col_inactive),              0.0,     0.0,    "unfocused border colour" },
     { "decor.fade_in_ms",               CFG_OPT_DOUBLE, offsetof(FwmConfig, decor.fade_in_ms),                0.0, 10000.0,    "window open animation, ms" },
     { "decor.wallpaper_fade_ms",        CFG_OPT_DOUBLE, offsetof(FwmConfig, decor.wallpaper_fade_ms),         0.0, 10000.0,    "wallpaper cross-fade, ms" },
+    { "decor.wallpaper_transition",     CFG_OPT_INT,    offsetof(FwmConfig, decor.wallpaper_transition),      0.0,     7.0,    "wallpaper change: 0 random 1 fade 2 ripple 3 burn 4 develop 5 shatter 6 vortex 7 glitch" },
+    { "decor.wallpaper_transition_ms",  CFG_OPT_DOUBLE, offsetof(FwmConfig, decor.wallpaper_transition_ms),   0.0, 10000.0,    "shader wallpaper transition, ms" },
     { "decor.tray_opacity",             CFG_OPT_DOUBLE, offsetof(FwmConfig, decor.tray_opacity),              0.0,     1.0,    "tray island fill alpha" },
     { "decor.tray_yield",               CFG_OPT_INT,    offsetof(FwmConfig, decor.tray_yield),                0.0,     1.0,    "hide the strip on a screen where a bar reserved the top" },
     { "decor.launcher_opacity",         CFG_OPT_DOUBLE, offsetof(FwmConfig, decor.launcher_opacity),          0.0,     1.0,    "launcher island fill alpha" },

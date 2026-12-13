@@ -54,6 +54,7 @@
 #include "expo.h"
 #include "ui/cairo_overlay.h"
 #include "wallpaper.h"
+#include "wptrans.h"
 #include "star_draw.h"
 #include "cava.h"
 #include "sound.h"
@@ -370,13 +371,15 @@ static void gpu_release_caches(FwmServer *server) {
     FwmOutput *out;
     wl_list_for_each(out, &server->outputs, link) {
         server_wrap_slide_stop(server, out);   /* holds the outgoing desktop */
+        /* A transition's pictures and program are the old renderer's. */
+        server_wallpaper_settle(out);
         wallpaper_gpu_release(out->wallpaper);
-        wallpaper_gpu_release(out->wallpaper_prev);
         star_draw_gpu_release(out->star_draw);
     }
     /* The solar system's pictures and program; the next frame builds both
      * against the new renderer. */
     server_space_gpu_release(server);
+    wptrans_gl_finish();
     /* The liquid's picture, and its shaders; the liquid itself is the CPU's
      * and carries on. */
     server_liquid_gpu_release(server);
