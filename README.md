@@ -478,7 +478,7 @@ To pin a specific one, bind it directly — `spawn:` takes anything a shell does
 
 ## Install
 
-One command — installs dependencies (pacman / apt / dnf / xbps), builds Box2D v3 from source if your distro doesn't ship it, builds fwm and `fwmctl`, and registers a `fwm` session for your display manager. The session entry launches `fwm-session`, the supervisor that restarts the compositor after a crash (see [Session restore](#session-restore)):
+One command — installs dependencies (pacman / apt / dnf / xbps / emerge), builds Box2D v3 from source if your distro doesn't ship it, builds fwm and `fwmctl`, and registers a `fwm` session for your display manager. The session entry launches `fwm-session`, the supervisor that restarts the compositor after a crash (see [Session restore](#session-restore)):
 
 ```sh
 git clone https://github.com/iluaii/fwm.git

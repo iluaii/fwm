@@ -14,12 +14,12 @@ independently of this repository. It builds the current `main` and leaves the
 files to `pacman`; the rest of this page applies either way, minus the
 `install.sh` commands.
 
-`install.sh` installs the dependencies for pacman, apt, dnf or xbps, builds
-Box2D v3 from source where the distribution ships something older (Debian's
-`libbox2d-dev` is 2.4, which is a different library), builds fwm and installs it
-under `/usr/local` — `PREFIX=…` moves that. `./install.sh update` pulls and
-rebuilds; `./install.sh uninstall` removes the installed files and keeps your
-config.
+`install.sh` installs the dependencies for pacman, apt, dnf, xbps or emerge,
+builds Box2D v3 from source where the distribution ships something older
+(Debian's `libbox2d-dev` is 2.4, which is a different library), builds fwm and
+installs it under `/usr/local` — `PREFIX=…` moves that. `./install.sh update`
+pulls and rebuilds; `./install.sh uninstall` removes the installed files and
+keeps your config.
 
 Your `config.toml` is never overwritten by an install or an update, which does
 mean it stops mentioning options added since you wrote it. `./install.sh update
