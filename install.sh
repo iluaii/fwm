@@ -182,6 +182,14 @@ missing_deps() {
     for p in $PC_REQUIRED; do
         pkg-config --exists "$p" 2>/dev/null || miss="$miss $p"
     done
+    # cmake refuses a wlroots built without Xwayland, so one that merely
+    # exists skipped the package manager and failed a minute later. Named
+    # without spaces so ensure_deps does not take it for a missing wlroots
+    # and build a second one that pkg-config may not even prefer.
+    if pkg-config --exists wlroots-0.20 2>/dev/null \
+        && [ "$(pkg-config --variable=have_xwayland wlroots-0.20)" != true ]; then
+        miss="$miss wlroots-0.20[xwayland]"
+    fi
     command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || miss="$miss a C compiler"
     for p in cmake git; do
         command -v "$p" >/dev/null 2>&1 || miss="$miss $p"
@@ -212,6 +220,11 @@ ensure_deps() {
     *" wlroots-0.20 "*) ensure_wlroots || return 1 ;;
     esac
     miss="$(missing_deps)"
+    case " $miss " in
+    *" wlroots-0.20[xwayland] "*)
+        warn "the installed wlroots-0.20 was built without Xwayland, which fwm"
+        warn "needs. Rebuild or reinstall it with Xwayland enabled, then re-run." ;;
+    esac
     [ -z "$miss" ] || { warn "still missing after the package manager ran: $miss"; return 1; }
 }
 
