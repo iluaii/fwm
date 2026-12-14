@@ -64,6 +64,7 @@ typedef enum {
 } FwmInteractiveAction;
 
 struct FwmView;
+struct FwmWinFx;
 struct Launcher;
 struct Radial;
 struct FwmShotPicker;
@@ -360,6 +361,7 @@ typedef struct {
 enum {
     GHOST_FADE = 0,   /* closed: opacity 1 -> 0, what it has always done */
     GHOST_IMPLODE,    /* destroyed: shrinks to nothing about its own centre */
+    GHOST_SHADER,     /* closed with a [decor] window_close shader (winfx.c) */
 };
 
 /* Snapshot of a closed window's last frame, animating out (close animation).
@@ -378,6 +380,10 @@ typedef struct FwmGhost {
      * switch mid-collapse otherwise snaps the ghost back to its full-size
      * corner for one frame. */
     double draw_dx, draw_dy;
+    /* GHOST_SHADER: the [decor] window_close effect drawing the window away,
+     * whose node is `scene_buffer`, over `ms` rather than fade_in_ms. */
+    struct FwmWinFx *fx;
+    double ms;
     struct wl_list link;
 } FwmGhost;
 

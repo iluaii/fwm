@@ -249,6 +249,14 @@ typedef struct {
      * is not to be had. */
     int    wallpaper_transition;
     double wallpaper_transition_ms;
+    /* How a window appears and how it goes: WINDOW_FX_*, one setting each.
+     * Opening defaults to none: any animation there is time before the window
+     * can be used, and the owner felt every millisecond of it at launch.
+     * "fade" is the cover fade over fade_in_ms; the shader effects run for
+     * window_fx_ms and fall back on the fade where GLES2 is not to be had. */
+    int    window_open;
+    int    window_close;
+    double window_fx_ms;
     double tray_opacity;     /* island fill alpha 0..1 for the tray bar */
     /* Stand the status strip down on a monitor where a layer-shell panel has
      * reserved space along the top — an external bar replacing it rather than
@@ -291,6 +299,23 @@ enum {
 
 /* The names [decor] wallpaper_transition takes, indexed by the enum above. */
 extern const char *const wallpaper_transition_names[WALLPAPER_TRANSITION_COUNT];
+
+enum {
+    WINDOW_FX_RANDOM  = 0, /* one of the shader effects, never twice running */
+    WINDOW_FX_CYCLE   = 1, /* the shader effects in turn */
+    WINDOW_FX_NONE    = 2, /* no animation at all */
+    WINDOW_FX_FADE    = 3,
+    WINDOW_FX_BURN    = 4,
+    WINDOW_FX_DEVELOP = 5,
+    WINDOW_FX_GLITCH  = 6,
+    WINDOW_FX_VORTEX  = 7,
+    WINDOW_FX_DUST    = 8,
+    WINDOW_FX_COUNT
+};
+#define WINDOW_FX_FIRST_SHADER WINDOW_FX_BURN
+
+/* The names [decor] window_open / window_close take, indexed by the enum above. */
+extern const char *const window_fx_names[WINDOW_FX_COUNT];
 
 /* ── glass ───────────────────────────────────────────────────────────────
  *
@@ -658,6 +683,10 @@ typedef struct {
      * [effects] jelly at 0, and a drop that is not also wobbling is a drop that
      * holds its shape while it is carried. */
     double droplet;
+    /* The drop drawn as a bead of glass rather than a bent picture: the middle
+     * magnifies, the rim splits the colours and catches the accent, a
+     * highlight sits on top. 0 = the plain picture, 1 = default, up to 2. */
+    double droplet_gloss;
     /* Resize rubber: while a window is being resized by hand it is drawn at the
      * size the HAND is asking for, stretched from the picture the client has
      * already given us, instead of stepping along in whatever unit the client

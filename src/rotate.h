@@ -63,6 +63,18 @@ bool rotate_blit(struct wlr_renderer *renderer, struct wlr_buffer *dst,
 bool warp_blit(struct wlr_renderer *renderer, struct wlr_buffer *dst,
                struct wlr_texture *src, int grid, const float *pts);
 
+/* warp_blit, with the picture drawn as a bead of glass: the look a window
+ * carried out of a tiling layout wears ([effects] droplet_gloss). `amount` 0
+ * (or a NULL look) is exactly warp_blit. */
+struct warp_drop {
+    float amount;      /* 0..2 */
+    float accent[3];   /* RGB 0..1, the rim's colour */
+    float time;        /* s, for the light moving inside it */
+};
+bool warp_blit_drop(struct wlr_renderer *renderer, struct wlr_buffer *dst,
+                    struct wlr_texture *src, int grid, const float *pts,
+                    const struct warp_drop *look);
+
 /* ── the desktop strip: many quads, one pass, with perspective ─────────
  *
  * The third thing wlroots cannot express, and the reason it needs its own

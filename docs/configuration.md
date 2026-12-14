@@ -368,6 +368,9 @@ fade_in_ms        = 260.0         # window open fade; 0 disables
 wallpaper_fade_ms = 420.0         # wallpaper cross-fade; 0 = instant cut
 wallpaper_transition = "random"   # how a picked wallpaper takes over, see below
 wallpaper_transition_ms = 1100.0  # length of the shader transitions
+window_open       = "none"        # how a window appears, see below
+window_close      = "random"      # how it goes
+window_fx_ms      = 480.0         # length of the window shader effects
 tray_opacity      = 0.92          # tray island fill alpha
 tray_yield        = false         # hide the strip where a bar reserved the top
 launcher_opacity  = 0.92
@@ -400,6 +403,30 @@ themselves, so the same effect looks different on every pair of images. They
 need the GLES2 renderer; elsewhere, and after a GPU reset, the change is the
 fade. `fwmctl set decor.wallpaper_transition` takes the number of the row
 (0 = random … 7 = glitch).
+
+`window_open` and `window_close` are the same idea for windows, one setting
+each, so a window can come in one way and leave another:
+
+| Value | What happens |
+|---|---|
+| `"random"` | one of the shader effects below, never the same twice running (default for `window_close`) |
+| `"cycle"` | the shader effects in turn, opens and closes each keeping their own turn |
+| `"none"` | no animation: the window is simply there, or simply gone (default for `window_open`: any animation there is time before you can use the window) |
+| `"fade"` | the plain fade, over `fade_in_ms` — what fwm always did |
+| `"burn"` | closing, the window burns away from its edges in, embers in the accent; opening, it is forged out of a glowing outline |
+| `"develop"` | it comes up like a print, from its highlights down to its shadows — and drains away shadows first |
+| `"glitch"` | bands tear sideways and blink out, the channels split, blocks flash in the accent |
+| `"vortex"` | it is sucked into a whirlpool at its own centre — and unwinds out of one |
+| `"dust"` | it blows away as dust from the left edge across, drifting up and right — and gathers back out of it |
+
+Each effect is drawn as the window going; opening runs it backwards. They take
+the accent of the monitor the window is on and run for `window_fx_ms`
+(`0` disables them). An opening window is retaken whenever the client draws, so
+an application still filling itself in is seen doing so. A window broken by a
+collision still implodes whatever this says. The effects need the GLES2
+renderer; elsewhere, and after a GPU reset, it is the fade — and if
+`fade_in_ms` is `0` too, nothing. `fwmctl set decor.window_open` takes the
+number of the row (0 = random … 8 = dust).
 
 `tray_yield` is what lets an external bar **replace** the status strip rather
 than stack with it: on a monitor where a layer-shell client reserved space along
@@ -821,6 +848,7 @@ camera_shake = 1.0   # screen shake on impact; 0 disables
 squash       = 1.0   # squash & stretch on impact; 0 disables
 jelly        = 1.0   # wobble while dragging; 0 disables
 droplet      = 1.0   # carry a window out of a tiling layout as a drop; 0 disables
+droplet_gloss = 1.0  # the drop drawn as a bead of glass; 0 = the plain picture
 spin         = 1.0   # strength of the spin_window kick (experimental)
 live         = 1.0   # live window content under spin/wobble; 0 = still frame
 shot_fly     = 1.0   # region screenshot peels off and flies away; 0 disables
@@ -879,6 +907,13 @@ happens either way.
 It rides the same mesh the wobble does, so it needs the GLES2 renderer for the
 same reason — but not the same setting. `droplet = 1` with `jelly = 0` is a drop
 that holds its shape while you carry it.
+
+`droplet_gloss` is what the drop is made of. At `1` it is a bead of glass: the
+middle magnifies the window under it, the rim splits the colours and catches
+the accent, a highlight sits up and to the left and a crescent of focused light
+drifts inside the opposite edge. It fades with the shape, so a landing drop is
+a plain picture again by the time the slot is full. `2` is twice as glassy,
+`0` the plain picture.
 
 ## session
 

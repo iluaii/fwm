@@ -43,6 +43,7 @@
 #include "star_draw.h"
 #include "space_draw.h"
 #include "wptrans.h"
+#include "winfx.h"
 #include "expo.h"
 #include "group.h"
 #include "shadow.h"
@@ -255,9 +256,11 @@ static void server_animate(FwmServer *server) {
 
     // Window open animation. The client's surface is never blended: it is
     // hidden until it has content, then shown fully opaque while a cover rect
-    // we draw ourselves fades out over it and the window rises into place.
-    if (server->config.decor.fade_in_ms > 0.0) {
-        double step = dt * 1000.0 / server->config.decor.fade_in_ms;
+    // we draw ourselves fades out over it and the window rises into place —
+    // or, with a [decor] window_open shader, while the shader draws a picture
+    // of it over the hidden live content.
+    {
+        const DecorConfig *dc = &server->config.decor;
         FwmView *fv;
         wl_list_for_each(fv, &server->views, link) {
             if (!fv->open_anim || !fv->scene_tree) continue;
@@ -270,10 +273,22 @@ static void server_animate(FwmServer *server) {
                 fv->open_hold = 0;
             }
 
-            /* First frame with content: reveal the window at full opacity and
-             * put the cover on top of it. */
-            if (!fv->open_cover) {
-                const FwmTheme *thm = theme_get();
+            /* First frame with content: the shader if there is one and it
+             * will run here, the cover otherwise — and nothing at all when
+             * the fade it falls back on is switched off too. */
+            if (!fv->open_fx && !fv->open_cover) {
+                if (fv->open_kind >= WINDOW_FX_FIRST_SHADER && !view_open_fx_begin(fv))
+                    fv->open_kind = dc->fade_in_ms > 0.0 ? WINDOW_FX_FADE : WINDOW_FX_NONE;
+                if (fv->open_kind == WINDOW_FX_NONE) {
+                    fv->open_anim = 0;
+                    wlr_scene_node_set_enabled(&fv->scene_tree->node, true);
+                    view_dim_apply(fv);
+                    continue;
+                }
+            }
+            if (!fv->open_fx && !fv->open_cover) {
+                const FwmTheme *thm = fv->drawn_on
+                    ? theme_get_output(fv->drawn_on->wlr_output->name) : theme_get();
                 float cover[4] = { (float)thm->pill[0], (float)thm->pill[1],
                                    (float)thm->pill[2], 1.0f };
                 int cw = fv->width > 0 ? fv->width : 1;
@@ -289,28 +304,41 @@ static void server_animate(FwmServer *server) {
                 wlr_scene_node_set_enabled(&fv->scene_tree->node, true);
             }
 
-            fv->open_t += step;
+            /* One 60 Hz frame at most, like every UI animation: the first
+             * tick after an idle loop would otherwise carry the whole gap. */
+            double fdt = dt > 1.0 / 60.0 ? 1.0 / 60.0 : dt;
+            double ms = fv->open_fx ? dc->window_fx_ms : dc->fade_in_ms;
+            fv->open_t += ms > 0.0 ? fdt * 1000.0 / ms : 1.0;
             int done = fv->open_t >= 1.0;
             if (done) fv->open_t = 1.0;
 
             double t = fv->open_t;
             double e = t * t * (3.0 - 2.0 * t);   /* smoothstep */
 
-            /* Cover fades away; the window rises the last few px into place. */
-            const FwmTheme *thm = theme_get();
-            float a = (float)(1.0 - e);
-            float cover[4] = { (float)thm->pill[0] * a, (float)thm->pill[1] * a,
-                               (float)thm->pill[2] * a, a };
-            wlr_scene_rect_set_size(fv->open_cover,
-                                    fv->width > 0 ? fv->width : 1,
-                                    fv->height > 0 ? fv->height : 1);
-            wlr_scene_rect_set_color(fv->open_cover, cover);
+            if (fv->open_fx) {
+                if (!view_open_fx_frame(fv, e)) done = 1;
+            } else {
+                /* Cover fades away. */
+                const FwmTheme *thm = fv->drawn_on
+                    ? theme_get_output(fv->drawn_on->wlr_output->name) : theme_get();
+                float a = (float)(1.0 - e);
+                float cover[4] = { (float)thm->pill[0] * a, (float)thm->pill[1] * a,
+                                   (float)thm->pill[2] * a, a };
+                wlr_scene_rect_set_size(fv->open_cover,
+                                        fv->width > 0 ? fv->width : 1,
+                                        fv->height > 0 ? fv->height : 1);
+                wlr_scene_rect_set_color(fv->open_cover, cover);
+            }
+            /* The window rises the last few px into place. */
             server_place_view(server, fv, fv->x,
                               fv->y + OPEN_RISE_PX * (1.0 - e));
 
             if (done) {
-                wlr_scene_node_destroy(&fv->open_cover->node);
-                fv->open_cover = NULL;
+                view_open_fx_end(fv);
+                if (fv->open_cover) {
+                    wlr_scene_node_destroy(&fv->open_cover->node);
+                    fv->open_cover = NULL;
+                }
                 fv->open_anim = 0;
                 server_place_view(server, fv, fv->x, fv->y);
                 /* The dim held off while the window was opening (view_dim_apply
@@ -321,16 +349,24 @@ static void server_animate(FwmServer *server) {
             }
         }
 
-        // Window fade-out: ghost snapshots of closed windows ramp 1 -> 0
-        // over the same duration, then die (node destroyed, buffer released).
+        // Window close: ghosts of closed windows run 0 -> 1 over their own
+        // length (the fade's, or the shader's), then die (node destroyed,
+        // buffer released).
+        double fdt = dt > 1.0 / 60.0 ? 1.0 / 60.0 : dt;
         FwmGhost *g, *g_tmp;
         wl_list_for_each_safe(g, g_tmp, &server->ghosts, link) {
-            g->t += step;
-            if (g->t >= 1.0) {
-                wlr_scene_node_destroy(&g->scene_buffer->node);
+            g->t += g->ms > 0.0 ? fdt * 1000.0 / g->ms : 1.0;
+            if (g->t >= 1.0 || (g->fx && !winfx_draw(g->fx, g->t))) {
+                if (g->fx) winfx_destroy(g->fx);   /* its node is scene_buffer */
+                else wlr_scene_node_destroy(&g->scene_buffer->node);
                 wlr_buffer_unlock(g->buffer);
                 wl_list_remove(&g->link);
                 free(g);
+                continue;
+            }
+            if (g->kind == GHOST_SHADER) {
+                server_place_node(server, &g->scene_buffer->node,
+                                  g->x + g->draw_dx, g->y + g->draw_dy, g->w);
                 continue;
             }
             // Mirror of the fade-in, so closing feels like the reverse of

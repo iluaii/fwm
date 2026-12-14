@@ -29,6 +29,7 @@
 
 struct FwmServer;
 struct FwmGroup;
+struct FwmWinFx;
 
 typedef enum {
     FWM_VIEW_XDG,      /* native Wayland xdg-shell toplevel */
@@ -259,6 +260,13 @@ typedef struct FwmView {
     int open_hold;
     double open_hold_ms;
     struct wlr_scene_rect *open_cover;
+    /* Which [decor] window_open effect this window is opening with (WINDOW_FX_
+     * FADE or one of the shaders), and the shader's own node when it is one.
+     * The shader shows a snapshot of the window over the hidden live content,
+     * so the borders go away for its length and `open_border` remembers them. */
+    int open_kind;
+    struct FwmWinFx *open_fx;
+    int open_border;
 
     /* Last committed buffer, kept locked so view_unmap can leave a fading
      * close-animation snapshot (FwmGhost) after the client buffer is gone. */
@@ -441,6 +449,7 @@ typedef struct FwmView {
     double drop_want;                 /* what it is easing toward */
     int drop_filling;                 /* the landing owns the lattice */
     DropletFill drop_fill;
+    double drop_time;                 /* s, the light moving inside the bead */
 
     /* Free rotation (experimental; see PhysicsBody.spin).
      *
@@ -612,6 +621,14 @@ void view_jelly_carry(FwmView *view, double dx, double dy);
  *
  * All three are no-ops at [effects] droplet 0, which leaves the pickup resize
  * and nothing else — the window simply becomes small in your hand. */
+/* The [decor] window_open shader (winfx.c) standing in for the opening
+ * window. begin answers false where it cannot run, and the caller fades
+ * instead; frame answers false when the effect has to stop early (the window
+ * changed size, a draw failed), and end puts the live window back. */
+bool view_open_fx_begin(FwmView *view);
+bool view_open_fx_frame(FwmView *view, double progress);
+void view_open_fx_end(FwmView *view);
+
 void view_droplet_begin(FwmView *view, double grab_lx, double grab_ly);
 void view_droplet_fill(FwmView *view, double lx, double ly, double drop_w, double drop_h);
 void view_droplet_clear(FwmView *view);

@@ -55,6 +55,7 @@
 #include "ui/cairo_overlay.h"
 #include "wallpaper.h"
 #include "wptrans.h"
+#include "winfx.h"
 #include "star_draw.h"
 #include "cava.h"
 #include "sound.h"
@@ -366,6 +367,17 @@ static void gpu_release_caches(FwmServer *server) {
         view_jelly_stop(view);
         view_stop_spin(view);
         view_stop_squash(view);
+        view_open_fx_end(view);   /* the tick starts it afresh on the new renderer */
+    }
+    /* A closing window's shader is the old renderer's: the window is gone
+     * already, so its ghost simply goes with it. */
+    FwmGhost *g, *g_tmp;
+    wl_list_for_each_safe(g, g_tmp, &server->ghosts, link) {
+        if (!g->fx) continue;
+        winfx_destroy(g->fx);
+        wlr_buffer_unlock(g->buffer);
+        wl_list_remove(&g->link);
+        free(g);
     }
 
     FwmOutput *out;
@@ -380,6 +392,7 @@ static void gpu_release_caches(FwmServer *server) {
      * against the new renderer. */
     server_space_gpu_release(server);
     wptrans_gl_finish();
+    winfx_gl_finish();
     /* The liquid's picture, and its shaders; the liquid itself is the CPU's
      * and carries on. */
     server_liquid_gpu_release(server);
@@ -979,7 +992,8 @@ void server_destroy(FwmServer *server) {
 
     FwmGhost *g, *g_tmp;
     wl_list_for_each_safe(g, g_tmp, &server->ghosts, link) {
-        wlr_scene_node_destroy(&g->scene_buffer->node);
+        if (g->fx) winfx_destroy(g->fx);   /* its node is scene_buffer */
+        else wlr_scene_node_destroy(&g->scene_buffer->node);
         wlr_buffer_unlock(g->buffer);
         wl_list_remove(&g->link);
         free(g);

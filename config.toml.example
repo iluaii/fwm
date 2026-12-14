@@ -219,8 +219,9 @@ tick_rate             = 60.0
 border_width = 2
 col_active   = "#7aa2f7"
 col_inactive = "#3b4261"
-# Window appear/close animation, ms. Short values read as a pop rather than a
-# fade — 260 is a calm default; 0 disables.
+# The plain window fade (window_open/window_close = "fade", and the fallback
+# without GLES2), ms. Short values read as a pop — 260 is a calm default; 0
+# disables.
 fade_in_ms   = 260.0
 # Cross-fade when the wallpaper is swapped at runtime (picker); 0 = instant cut.
 wallpaper_fade_ms = 420.0
@@ -231,6 +232,15 @@ wallpaper_fade_ms = 420.0
 wallpaper_transition = "random"
 # Length of the shader effects, ms.
 wallpaper_transition_ms = 1100.0
+# How a window appears and how it goes, set apart: "random", "cycle" (each
+# effect in turn), "none", "fade" (fade_in_ms above), or a shader effect —
+# "burn", "develop", "glitch", "vortex", "dust". Opening runs the effect
+# backwards; it is "none" by default, so a window is usable the moment it has
+# drawn. Without GLES2 the effects fall back on the fade.
+window_open  = "none"
+window_close = "random"
+# Length of the window effects, ms; 0 disables them.
+window_fx_ms = 480.0
 # Island fill opacity (0..1), separate for the tray bar and the app launcher.
 tray_opacity     = 0.92
 # Let an external bar REPLACE the status strip instead of stacking with it. On a
@@ -684,6 +694,9 @@ camera_shake = 0.0
 squash       = 1.0
 jelly        = 1.0
 droplet      = 1.0
+# The drop as a bead of glass: the middle magnifies, the rim splits the colours
+# and catches the accent, a highlight on top. 0 = the plain picture, up to 2.
+droplet_gloss = 1.0
 # Strength of the kick spin_window gives a window, 0..4. 0 disables the bind.
 # (Stirring the mouse while dragging a spinning window is not scaled by this —
 # there the window simply turns at the rate your hand does.)

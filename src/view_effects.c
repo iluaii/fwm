@@ -21,6 +21,7 @@
 #include "rotate.h"
 #include "snapshot.h"
 #include "theme.h"
+#include "winfx.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -284,6 +285,7 @@ void view_set_content_enabled(FwmView *view, bool enabled) {
         if (view->spin_buf && node == &view->spin_buf->node) ours = true;
         if (view->jelly_buf && node == &view->jelly_buf->node) ours = true;
         if (view->rub_buf && node == &view->rub_buf->node) ours = true;
+        if (view->open_fx && node == &winfx_node(view->open_fx)->node) ours = true;
         for (int i = 0; i < 3; i++)
             if (view->rub_fill[i] && node == &view->rub_fill[i]->node) ours = true;
         /* The shadow is nine nodes of ours whose state belongs to the sun and
@@ -1123,8 +1125,26 @@ static bool view_jelly_blit(FwmView *view, const float *pts) {
      * wobble down mid-drag would be a far bigger jump than one repeated frame. */
     if (!tex) return true;
 
+    /* The glass look goes with the shape: as round as the drop is, and on a
+     * landing fading out faster than the corners square off, so the window is
+     * a plain picture again well before it is handed back live. */
+    struct warp_drop look = {0};
+    double gloss = view->server->config.effects.droplet_gloss;
+    double shape = view->drop_round;
+    if (view->drop_filling) {
+        double k = 1.0 - view->drop_fill.t;
+        shape = view->drop_want * k * k;
+    }
+    if (gloss > 0.0 && shape > 0.0) {
+        const FwmTheme *thm = view->drawn_on
+            ? theme_get_output(view->drawn_on->wlr_output->name) : theme_get();
+        look.amount = (float)(gloss * shape);
+        for (int i = 0; i < 3; i++) look.accent[i] = (float)thm->accent[i];
+        look.time = (float)view->drop_time;
+    }
+
     struct wlr_buffer *dst = view->jelly_dst[view->jelly_flip];
-    if (!warp_blit(view->server->wlr_renderer, dst, tex, WOBBLE_GRID, pts)) {
+    if (!warp_blit_drop(view->server->wlr_renderer, dst, tex, WOBBLE_GRID, pts, &look)) {
         return false;
     }
     view->jelly_flip ^= 1;
@@ -1279,6 +1299,7 @@ void view_jelly_tick(FwmView *view, double strength, double dt) {
     if (view->spin_buf || (strength <= 0.0 && !dropping)) { view_jelly_stop(view); return; }
     if (dt <= 0.0) return;
     if (strength < 0.0) strength = 0.0;
+    view->drop_time = dropping ? fmod(view->drop_time + dt, 1000.0) : 0.0;
 
     if (!view->jelly_buf || view->jelly_w != view->width || view->jelly_h != view->height) {
         if (!view_jelly_setup(view)) { view_jelly_stop(view); return; }
@@ -1684,3 +1705,64 @@ void view_spin_tick(FwmView *view, double angle, double dt) {
     view->spin_angle = angle;
 }
 
+
+/* ── the open shader ([decor] window_open) ───────────────────────────────
+ *
+ * The cover fade's reason holds for this too: a client's first frames are
+ * never blended. The effect draws a snapshot of the window, the live content
+ * stays hidden under it, and the picture is retaken whenever the client
+ * commits, so an application still filling itself in is seen doing so. */
+
+bool view_open_fx_begin(FwmView *view) {
+    FwmServer *server = view->server;
+    if (!view->scene_tree || view->width <= 0 || view->height <= 0) return false;
+    const FwmTheme *thm = view->drawn_on
+        ? theme_get_output(view->drawn_on->wlr_output->name) : theme_get();
+
+    /* Photographed live, so it has to be showing for the length of the pass;
+     * nothing is presented in between. */
+    wlr_scene_node_set_enabled(&view->scene_tree->node, true);
+    FwmWinFx *fx = winfx_create(server, view->scene_tree, view->width, view->height,
+                                view->open_kind, false, thm->accent);
+    if (!fx) return false;
+    if (!view_snapshot_into(view, winfx_picture(fx)) || !winfx_draw(fx, 0.0)) {
+        winfx_destroy(fx);
+        return false;
+    }
+    int m = winfx_margin(fx);
+    wlr_scene_node_set_position(&winfx_node(fx)->node, -m, -m);
+    wlr_scene_node_raise_to_top(&winfx_node(fx)->node);
+    view->open_fx = fx;
+    view->open_border = view->border[0] && view->border[0]->node.enabled;
+    view->content_dirty = 0;
+    view_set_content_enabled(view, false);
+    view_set_border_enabled(view, 0);
+    return true;
+}
+
+bool view_open_fx_frame(FwmView *view, double progress) {
+    FwmWinFx *fx = view->open_fx;
+    if (!fx) return false;
+    /* Resized under the effect (a tile arriving at its slot): the picture is
+     * the wrong shape now, and the window itself is the better thing to show. */
+    if (view->width != winfx_width(fx) || view->height != winfx_height(fx)) return false;
+    if (view->content_dirty) {
+        view->content_dirty = 0;
+        struct wlr_scene_node *node = &winfx_node(fx)->node;
+        wlr_scene_node_set_enabled(node, false);
+        view_set_content_enabled(view, true);
+        bool ok = view_snapshot_into(view, winfx_picture(fx));
+        view_set_content_enabled(view, false);
+        wlr_scene_node_set_enabled(node, true);
+        if (!ok) return false;
+    }
+    return winfx_draw(fx, progress);
+}
+
+void view_open_fx_end(FwmView *view) {
+    if (!view->open_fx) return;
+    winfx_destroy(view->open_fx);
+    view->open_fx = NULL;
+    view_set_content_enabled(view, true);
+    if (view->open_border) view_set_border_enabled(view, 1);
+}

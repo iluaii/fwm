@@ -30,6 +30,7 @@
 #include "foreign.h"
 #include "ipc.h"
 #include "urgent.h"
+#include "winfx.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -1049,8 +1050,13 @@ void view_map(FwmView *view) {
     // Open animation: hide the window outright until the client has painted
     // something real. Disabling the node is absolute — unlike opacity 0 it
     // cannot be undone by a new scene node appearing on a client commit.
-    if (view->server->config.decor.fade_in_ms > 0.0) {
+    const DecorConfig *dc = &view->server->config.decor;
+    int open_kind = winfx_resolve(dc->window_open, false);
+    if (open_kind >= WINDOW_FX_FIRST_SHADER && dc->window_fx_ms <= 0.0) open_kind = WINDOW_FX_NONE;
+    if (open_kind == WINDOW_FX_FADE && dc->fade_in_ms <= 0.0) open_kind = WINDOW_FX_NONE;
+    if (open_kind != WINDOW_FX_NONE) {
         view->open_anim = 1;
+        view->open_kind = open_kind;
         view->open_t = 0.0;
         view->open_hold = 2;
         view->open_hold_ms = 0.0;
@@ -1347,6 +1353,32 @@ void view_map(FwmView *view) {
     ipc_emit_window(view->server->ipc, FWM_EV_WINDOW_OPEN, view);
 }
 
+/* The close shader in place of the fade: the client's last buffer copied
+ * into the effect's own picture, and the effect's node shown where the plain
+ * buffer was. Anything short of that leaves the ghost the fade it already is
+ * — unless the fade is off too, and then the tick ends it at once. */
+static void ghost_take_shader(FwmView *view, FwmGhost *ghost, int kind) {
+    FwmServer *server = view->server;
+    const FwmTheme *thm = view->drawn_on
+        ? theme_get_output(view->drawn_on->wlr_output->name) : theme_get();
+    struct wlr_scene_tree *parent = ghost->scene_buffer->node.parent;
+    FwmWinFx *fx = winfx_create(server, parent, ghost->w, ghost->h, kind, true, thm->accent);
+    struct wlr_texture *tex = fx ? wlr_texture_from_buffer(server->wlr_renderer, ghost->buffer)
+                                 : NULL;
+    bool ok = tex && winfx_picture_from(fx, tex) && winfx_draw(fx, 0.0);
+    if (tex) wlr_texture_destroy(tex);
+    if (!ok) {
+        winfx_destroy(fx);
+        return;
+    }
+    wlr_scene_node_destroy(&ghost->scene_buffer->node);
+    ghost->scene_buffer = winfx_node(fx);
+    ghost->fx = fx;
+    ghost->kind = GHOST_SHADER;
+    ghost->ms = server->config.decor.window_fx_ms;
+    ghost->draw_dx = ghost->draw_dy = -winfx_margin(fx);
+}
+
 void view_unmap(FwmView *view) {
     /* First, while the window is still whole: below this line its body, its
      * tile and its title are being taken apart. */
@@ -1409,7 +1441,11 @@ void view_unmap(FwmView *view) {
     // Close animation: leave a snapshot of the last frame fading out (the
     // mirror of the map fade-in). The ghost takes over the buffer lock; the
     // physics tick fades it and frees it.
-    if (view->last_buffer && view->server->config.decor.fade_in_ms > 0.0) {
+    const DecorConfig *cdc = &view->server->config.decor;
+    int close_kind = view->dying ? WINDOW_FX_FADE : winfx_resolve(cdc->window_close, true);
+    if (close_kind >= WINDOW_FX_FIRST_SHADER && cdc->window_fx_ms <= 0.0) close_kind = WINDOW_FX_NONE;
+    if (close_kind == WINDOW_FX_FADE && cdc->fade_in_ms <= 0.0) close_kind = WINDOW_FX_NONE;
+    if (view->last_buffer && close_kind != WINDOW_FX_NONE) {
         FwmGhost *ghost = calloc(1, sizeof(*ghost));
         if (ghost) {
             /* In the window's own plane, so one at the back fades out there
@@ -1436,8 +1472,11 @@ void view_unmap(FwmView *view) {
             ghost->kind = view->dying ? GHOST_IMPLODE : GHOST_FADE;
             ghost->w = ghost->buffer ? ghost->buffer->width  : view->width;
             ghost->h = ghost->buffer ? ghost->buffer->height : view->height;
+            ghost->ms = cdc->fade_in_ms;
+            if (close_kind >= WINDOW_FX_FIRST_SHADER) ghost_take_shader(view, ghost, close_kind);
             wlr_scene_node_set_position(&ghost->scene_buffer->node,
-                                        (int)ghost->x, (int)ghost->y);
+                                        (int)(ghost->x + ghost->draw_dx),
+                                        (int)(ghost->y + ghost->draw_dy));
             wlr_scene_node_raise_to_top(&ghost->scene_buffer->node);
             wl_list_insert(&view->server->ghosts, &ghost->link);
         } else {
@@ -1454,6 +1493,10 @@ void view_unmap(FwmView *view) {
     shadow_destroy(view->shadow);
     view->shadow = NULL;
     glass_view_detach(view);
+
+    /* A child of the tree: gone with it, but its buffers are ours. */
+    winfx_destroy(view->open_fx);
+    view->open_fx = NULL;
 
     if (view->scene_tree) {
         wlr_scene_node_destroy(&view->scene_tree->node);

@@ -162,11 +162,70 @@ static const char frag_key_ext_src[] =
     "uniform samplerExternalOES tex;\n"
     KEY_BODY;
 
+/* The drop as a bead of glass (warp_blit_drop). Worked out in the SOURCE's
+ * texture space, which is what makes it cheap: droplet_round maps the window's
+ * square onto the disc with the elliptical grid mapping, so running that same
+ * mapping here gives every fragment its place on the disc — and with it the
+ * normal of a dome over it — without the shader knowing anything about the
+ * mesh. The middle magnifies, the rim splits the colours and takes the accent
+ * (Fresnel), a highlight sits up-left where the tray's light comes from and a
+ * crescent of focused light lies opposite it, drifting with `uTime`.
+ *
+ * uAmt 0 is the straight copy exactly; the picture is premultiplied and
+ * everything added is scaled by the alpha it lands on. */
+#define DROP_BODY \
+    "varying vec2 v_texcoord;\n" \
+    "uniform float uAmt;\n" \
+    "uniform vec3 uAccent;\n" \
+    "uniform float uTime;\n" \
+    "vec2 at(vec2 q, float k) { return clamp(q * k * 0.5 + 0.5, 0.0, 1.0); }\n" \
+    "void main() {\n" \
+    "  float a = clamp(uAmt, 0.0, 2.0);\n" \
+    "  vec2 q = v_texcoord * 2.0 - 1.0;\n" \
+    "  vec2 s = vec2(q.x * sqrt(max(1.0 - q.y * q.y * 0.5, 0.0)),\n" \
+    "                q.y * sqrt(max(1.0 - q.x * q.x * 0.5, 0.0)));\n" \
+    "  float r = min(length(s), 1.0);\n" \
+    "  float z = sqrt(max(1.0 - r * r, 0.0));\n" \
+    "  vec3 n = vec3(s, z);\n" \
+    "  vec2 dir = r > 1e-4 ? s / r : vec2(0.0);\n" \
+    "  vec2 sway = vec2(sin(uTime * 1.7 + q.y * 5.0), cos(uTime * 1.3 + q.x * 5.0)) * 0.012 * a * z;\n" \
+    "  vec2 qs = q + sway;\n" \
+    "  float mag = 1.0 - 0.16 * a * z;\n" \
+    "  float ca = 0.03 * a * r * r * r;\n" \
+    "  vec4 cg = texture2D(tex, at(qs, mag - ca));\n" \
+    "  vec4 cr = texture2D(tex, at(qs, mag));\n" \
+    "  vec4 cb = texture2D(tex, at(qs, mag - 2.0 * ca));\n" \
+    "  vec4 c = vec4(cr.r, cg.g, cb.b, cg.a);\n" \
+    "  float f = pow(1.0 - z, 3.0);\n" \
+    "  c.rgb = mix(c.rgb, uAccent * c.a, f * 0.4 * a) + uAccent * f * 0.25 * a * c.a;\n" \
+    "  float away = max(dot(dir, vec2(0.6, 0.8)), 0.0);\n" \
+    "  c.rgb *= 1.0 - 0.3 * a * smoothstep(0.88, 1.0, r) * away;\n" \
+    "  float band = smoothstep(0.5, 0.8, r) * (1.0 - smoothstep(0.82, 0.97, r));\n" \
+    "  float cc = band * pow(away, 4.0) * (0.7 + 0.3 * sin(uTime * 2.5 + r * 18.0));\n" \
+    "  c.rgb += mix(uAccent, vec3(1.0), 0.4) * cc * 0.35 * a * c.a;\n" \
+    "  vec3 H = normalize(normalize(vec3(-0.45, -0.6, 0.66)) + vec3(0.0, 0.0, 1.0));\n" \
+    "  float nh = max(dot(n, H), 0.0);\n" \
+    "  c.rgb += vec3(pow(nh, 90.0) * 0.9 + pow(nh, 12.0) * 0.1) * a * c.a;\n" \
+    "  gl_FragColor = vec4(min(c.rgb, vec3(c.a)), c.a);\n" \
+    "}\n"
+
+static const char frag_drop_2d_src[] =
+    FRAG_PRECISION
+    "uniform sampler2D tex;\n"
+    DROP_BODY;
+
+static const char frag_drop_ext_src[] =
+    "#extension GL_OES_EGL_image_external : require\n"
+    FRAG_PRECISION
+    "uniform samplerExternalOES tex;\n"
+    DROP_BODY;
+
 struct program {
     GLuint id;
     GLint attr_pos, attr_texcoord, uni_tex;
     GLint uni_alpha, uni_color;   /* the strip's programs; -1 in the others */
     GLint uni_tol;                /* the key's; -1 in the others */
+    GLint uni_amt, uni_accent, uni_time;   /* the drop's; -1 in the others */
     bool tried;       /* compiled once already, successfully or not */
 };
 
@@ -178,6 +237,7 @@ static struct wlr_renderer *owner;
 static struct program prog_2d, prog_ext;
 static struct program prog3d_2d, prog3d_ext, prog3d_solid;
 static struct program prog_key_2d, prog_key_ext;
+static struct program prog_drop_2d, prog_drop_ext;
 
 /* A different renderer than the one the programs were built on: forget them
  * without touching GL. The old context is the only thing that could free them
@@ -191,6 +251,8 @@ static void programs_forget(struct wlr_renderer *renderer) {
     memset(&prog3d_solid, 0, sizeof(prog3d_solid));
     memset(&prog_key_2d, 0, sizeof(prog_key_2d));
     memset(&prog_key_ext, 0, sizeof(prog_key_ext));
+    memset(&prog_drop_2d, 0, sizeof(prog_drop_2d));
+    memset(&prog_drop_ext, 0, sizeof(prog_drop_ext));
     owner = renderer;
 }
 
@@ -291,6 +353,9 @@ static bool program_build_from(struct program *p, const char *vsrc, const char *
     p->uni_alpha = glGetUniformLocation(id, "alpha");
     p->uni_color = glGetUniformLocation(id, "color");
     p->uni_tol = glGetUniformLocation(id, "tol");
+    p->uni_amt = glGetUniformLocation(id, "uAmt");
+    p->uni_accent = glGetUniformLocation(id, "uAccent");
+    p->uni_time = glGetUniformLocation(id, "uTime");
     return true;
 }
 
@@ -348,18 +413,18 @@ struct blit_key {
 static bool blit_verts_keyed(struct wlr_renderer *renderer, struct wlr_buffer *dst,
                              struct wlr_texture *src, const GLfloat *verts,
                              const GLfloat *texcoords, int count, GLenum mode,
-                             const struct blit_key *key);
+                             const struct blit_key *key, const struct warp_drop *drop);
 
 static bool blit_verts(struct wlr_renderer *renderer, struct wlr_buffer *dst,
                        struct wlr_texture *src, const GLfloat *verts,
                        const GLfloat *texcoords, int count, GLenum mode) {
-    return blit_verts_keyed(renderer, dst, src, verts, texcoords, count, mode, NULL);
+    return blit_verts_keyed(renderer, dst, src, verts, texcoords, count, mode, NULL, NULL);
 }
 
 static bool blit_verts_keyed(struct wlr_renderer *renderer, struct wlr_buffer *dst,
                              struct wlr_texture *src, const GLfloat *verts,
                              const GLfloat *texcoords, int count, GLenum mode,
-                             const struct blit_key *key) {
+                             const struct blit_key *key, const struct warp_drop *drop) {
     if (!rotate_supported(renderer) || !dst || !src) return false;
     if (owner != renderer) programs_forget(renderer);
 
@@ -378,6 +443,9 @@ static bool blit_verts_keyed(struct wlr_renderer *renderer, struct wlr_buffer *d
     if (key) {
         p = ext ? &prog_key_ext : &prog_key_2d;
         frag = ext ? frag_key_ext_src : frag_key_2d_src;
+    } else if (drop) {
+        p = ext ? &prog_drop_ext : &prog_drop_2d;
+        frag = ext ? frag_drop_ext_src : frag_drop_2d_src;
     } else {
         p = ext ? &prog_ext : &prog_2d;
         frag = ext ? frag_ext_src : frag_2d_src;
@@ -426,6 +494,11 @@ static bool blit_verts_keyed(struct wlr_renderer *renderer, struct wlr_buffer *d
          * compare real pixels rather than blends of two. */
         glTexParameteri(attribs.target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(attribs.target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
+    if (drop) {
+        glUniform1f(p->uni_amt, drop->amount);
+        glUniform3f(p->uni_accent, drop->accent[0], drop->accent[1], drop->accent[2]);
+        glUniform1f(p->uni_time, drop->time);
     }
 
     /* Client-side arrays, so a buffer left bound by whoever ran last would be
@@ -507,7 +580,7 @@ bool key_blit(struct wlr_renderer *renderer, struct wlr_buffer *dst,
         key.color[3] = 1.0f;
     }
     return blit_verts_keyed(renderer, dst, src, verts, texcoords, 4,
-                            GL_TRIANGLE_FAN, &key);
+                            GL_TRIANGLE_FAN, &key, NULL);
 }
 
 /* Two triangles per cell of the lattice. A strip would need degenerate
@@ -519,6 +592,12 @@ static GLfloat warp_tex[WARP_MAX_VERTS * 2];
 
 bool warp_blit(struct wlr_renderer *renderer, struct wlr_buffer *dst,
                struct wlr_texture *src, int grid, const float *pts) {
+    return warp_blit_drop(renderer, dst, src, grid, pts, NULL);
+}
+
+bool warp_blit_drop(struct wlr_renderer *renderer, struct wlr_buffer *dst,
+                    struct wlr_texture *src, int grid, const float *pts,
+                    const struct warp_drop *look) {
     if (!dst || !pts) return false;
     if (grid < 2 || grid > WARP_MAX_GRID) return false;
 
@@ -546,7 +625,9 @@ bool warp_blit(struct wlr_renderer *renderer, struct wlr_buffer *dst,
         }
     }
 
-    return blit_verts(renderer, dst, src, warp_verts, warp_tex, n, GL_TRIANGLES);
+    if (look && look->amount <= 0.0f) look = NULL;
+    return blit_verts_keyed(renderer, dst, src, warp_verts, warp_tex, n, GL_TRIANGLES,
+                            NULL, look);
 }
 
 /* ── the strip's pass ─────────────────────────────────────────────────── */

@@ -546,6 +546,23 @@ const char *const wallpaper_transition_names[WALLPAPER_TRANSITION_COUNT] = {
     "random", "fade", "ripple", "burn", "develop", "shatter", "vortex", "glitch",
 };
 
+const char *const window_fx_names[WINDOW_FX_COUNT] = {
+    "random", "cycle", "none", "fade", "burn", "develop", "glitch", "vortex", "dust",
+};
+
+static void load_window_fx(toml_table_t *tbl, FwmConfig *cfg, const char *key, int *out) {
+    toml_datum_t d = toml_string_in(tbl, key);
+    if (!d.ok) return;
+    int found = -1;
+    for (int i = 0; i < WINDOW_FX_COUNT; i++)
+        if (strcmp(d.u.s, window_fx_names[i]) == 0) found = i;
+    if (found >= 0) *out = found;
+    else config_report_error(cfg, "[decor] %s: unknown value \"%s\" (use random, cycle, "
+                                  "none, fade, burn, develop, glitch, vortex or dust)",
+                             key, d.u.s);
+    free(d.u.s);
+}
+
 static void load_decor(toml_table_t *root, FwmConfig *cfg) {
     DecorConfig *dc = &cfg->decor;
     dc->border_width = 2;
@@ -555,6 +572,9 @@ static void load_decor(toml_table_t *root, FwmConfig *cfg) {
     dc->wallpaper_fade_ms = 420.0;
     dc->wallpaper_transition = WALLPAPER_TRANSITION_RANDOM;
     dc->wallpaper_transition_ms = 1100.0;
+    dc->window_open = WINDOW_FX_NONE;
+    dc->window_close = WINDOW_FX_RANDOM;
+    dc->window_fx_ms = 480.0;
     dc->tray_opacity = 0.92;
     dc->tray_yield = 0;
     dc->launcher_opacity = 0.92;
@@ -588,6 +608,10 @@ static void load_decor(toml_table_t *root, FwmConfig *cfg) {
     LOAD_DOUBLE(tbl, "wallpaper_fade_ms", dc->wallpaper_fade_ms);
     LOAD_DOUBLE(tbl, "wallpaper_transition_ms", dc->wallpaper_transition_ms);
     if (dc->wallpaper_transition_ms < 0.0) dc->wallpaper_transition_ms = 0.0;
+    LOAD_DOUBLE(tbl, "window_fx_ms", dc->window_fx_ms);
+    if (dc->window_fx_ms < 0.0) dc->window_fx_ms = 0.0;
+    load_window_fx(tbl, cfg, "window_open", &dc->window_open);
+    load_window_fx(tbl, cfg, "window_close", &dc->window_close);
     d = toml_string_in(tbl, "wallpaper_transition");
     if (d.ok) {
         int found = -1;
@@ -920,6 +944,7 @@ static void load_effects(toml_table_t *root, EffectsConfig *e) {
     e->squash = 1.0;
     e->jelly = 1.0;
     e->droplet = 1.0;
+    e->droplet_gloss = 1.0;
     e->rubber = 1.0;
     e->spin = 1.0;
     e->live = 1.0;
@@ -941,6 +966,9 @@ static void load_effects(toml_table_t *root, EffectsConfig *e) {
     /* At 1 the corners are already on the ellipse; past that the mesh folds
      * through itself and the drop turns inside out. */
     if (e->droplet > 1.0) e->droplet = 1.0;
+    LOAD_DOUBLE(tbl, "droplet_gloss", e->droplet_gloss);
+    if (e->droplet_gloss < 0.0) e->droplet_gloss = 0.0;
+    if (e->droplet_gloss > 2.0) e->droplet_gloss = 2.0;
     LOAD_DOUBLE(tbl, "rubber", e->rubber);
     if (e->rubber < 0.0) e->rubber = 0.0;
     if (e->rubber > 1.0) e->rubber = 1.0;   /* a stretch is on or it is off */
@@ -2793,6 +2821,9 @@ void config_load(FwmConfig *cfg, const char *path) {
     cfg->decor.wallpaper_fade_ms = 420.0;
     cfg->decor.wallpaper_transition = WALLPAPER_TRANSITION_RANDOM;
     cfg->decor.wallpaper_transition_ms = 1100.0;
+    cfg->decor.window_open = WINDOW_FX_NONE;
+    cfg->decor.window_close = WINDOW_FX_RANDOM;
+    cfg->decor.window_fx_ms = 480.0;
     cfg->decor.tray_opacity = 0.92;
     cfg->decor.tray_yield = 0;
     cfg->decor.launcher_opacity = 0.92;

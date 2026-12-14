@@ -153,6 +153,7 @@ set(SOURCES
     src/glass.c
     src/wallpaper.c
     src/wptrans.c
+    src/winfx.c
     src/bgjob.c
     src/wpgen.c
     src/video.c

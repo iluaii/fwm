@@ -150,6 +150,55 @@ static void test_colors(void) {
     drop_config();
 }
 
+static void test_window_fx(void) {
+    CASE("windows open at once and close with a random shader, 480 ms");
+    FwmConfig cfg;
+    const char *p = write_config("[binds]\n\"super+q\" = \"killclient\"\n");
+    config_load(&cfg, p);
+    CHECK_INT(cfg.decor.window_open, WINDOW_FX_NONE);
+    CHECK_INT(cfg.decor.window_close, WINDOW_FX_RANDOM);
+    CHECK_DBL(cfg.decor.window_fx_ms, 480.0, 1e-9);
+    CHECK_DBL(cfg.effects.droplet_gloss, 1.0, 1e-9);
+    config_free(&cfg);
+
+    CASE("window_open / window_close take their names, independently");
+    p = write_config(
+        "[decor]\n"
+        "window_open = \"cycle\"\n"
+        "window_close = \"none\"\n"
+        "window_fx_ms = 700.0\n"
+        "[effects]\n"
+        "droplet_gloss = 5.0\n"
+        "[binds]\n\"super+q\" = \"killclient\"\n");
+    config_load(&cfg, p);
+    CHECK_INT(cfg.error_count, 0);
+    CHECK_INT(cfg.decor.window_open, WINDOW_FX_CYCLE);
+    CHECK_INT(cfg.decor.window_close, WINDOW_FX_NONE);
+    CHECK_DBL(cfg.decor.window_fx_ms, 700.0, 1e-9);
+    CHECK_DBL(cfg.effects.droplet_gloss, 2.0, 1e-9);   /* capped */
+    config_free(&cfg);
+
+    CASE("every effect name round-trips, an unknown one is reported");
+    for (int i = 0; i < WINDOW_FX_COUNT; i++) {
+        char text[256];
+        snprintf(text, sizeof text,
+                 "[decor]\nwindow_close = \"%s\"\n[binds]\n\"super+q\" = \"killclient\"\n",
+                 window_fx_names[i]);
+        p = write_config(text);
+        config_load(&cfg, p);
+        CHECK_INT(cfg.decor.window_close, i);
+        config_free(&cfg);
+    }
+    p = write_config(
+        "[decor]\nwindow_open = \"explode\"\n"
+        "[binds]\n\"super+q\" = \"killclient\"\n");
+    config_load(&cfg, p);
+    CHECK(cfg.error_count > 0);
+    CHECK_INT(cfg.decor.window_open, WINDOW_FX_NONE);
+    config_free(&cfg);
+    drop_config();
+}
+
 static void test_bad_input(void) {
     /* Each of these is something a user can plausibly type. None may crash,
      * and every one has to leave a working config behind. */
@@ -2010,6 +2059,7 @@ int main(void) {
     test_missing_file();
     test_values_parse();
     test_colors();
+    test_window_fx();
     test_bad_input();
     test_error_cap();
     test_tilde_expansion();
