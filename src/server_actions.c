@@ -1085,10 +1085,24 @@ void server_dispatch_action_external(FwmServer *server, const char *action) {
 
 /* ── modes menu ───────────────────────────────────────────────────────── */
 
-void server_modes_state(FwmServer *server, ModesState *out) {
-    int d = server_active_desktop(server);
+/* The desktop the menu speaks for: the one the strip has panned to while it
+ * is up, else the one on the menu's OWN monitor. The active desktop follows
+ * the cursor, and a menu left open on one screen would flip its switches to
+ * the other screen's modes the moment the cursor crossed over. */
+static int modes_menu_desktop(FwmServer *server) {
+    int d = expo_view_desktop(server);
+    if (d < 0 && server->modes_buffer) {
+        FwmOutput *o = server_panel_output(server, server->modes_buffer);
+        if (o) d = o->desktop;
+    }
+    if (d < 0) d = server_active_desktop(server);
     if (d < 0) d = 0;
     if (d > FWM_DESKTOPS - 1) d = FWM_DESKTOPS - 1;
+    return d;
+}
+
+void server_modes_state(FwmServer *server, ModesState *out) {
+    int d = modes_menu_desktop(server);
     out->tiling   = server->desktop_mode[d] == DESKTOP_MODE_TILING;
     out->floating = server->desktop_mode[d] == DESKTOP_MODE_FLOATING;
     out->gravity  = server->physics.gravity_scale > 0.0;
@@ -1156,9 +1170,11 @@ void server_toggle_modes_menu(FwmServer *server) {
         server_modes_state(server, &st);
         /* Both in layout coordinates: the strip's node is already on its own
          * monitor, and the menu is clamped to that monitor's box. */
+        theme_use_output(out->wlr_output->name);
         server->modes_buffer = modes_menu_show(
             server->layer_overlay, &out->box,
             out->tray_buffer->node.x + tray_modes_pill_x(&out->tray_strip), &st);
+        theme_use_output(NULL);
     }
     server_request_tray_redraw(server);
 }
@@ -1167,10 +1183,7 @@ int server_modes_menu_click(FwmServer *server, int row, int seg) {
     int changed = 0;
     /* The desktop the user is looking at — which, while the strip is up, is
      * where the strip has panned to and not where camera_x is parked. */
-    int d = expo_view_desktop(server);
-    if (d < 0) d = server_active_desktop(server);
-    if (d < 0) d = 0;
-    if (d > FWM_DESKTOPS - 1) d = FWM_DESKTOPS - 1;
+    int d = modes_menu_desktop(server);
 
     switch (row) {
     case MODES_ROW_TILING:
@@ -1304,7 +1317,9 @@ int server_modes_menu_click(FwmServer *server, int row, int seg) {
     if (changed) {
         ModesState st;
         server_modes_state(server, &st);
+        theme_use_output(server_panel_output_name(server, server->modes_buffer));
         modes_menu_redraw(server->modes_buffer, &st);
+        theme_use_output(NULL);
         server_request_tray_redraw(server);
     }
     return changed;
@@ -1353,11 +1368,13 @@ void server_toggle_stats_menu(FwmServer *server) {
          * to hang a menu off. */
         if (!tray_stats_pill_hit(&out->tray_strip, tray_stats_pill_x(&out->tray_strip), 1.0))
             return;
+        theme_use_output(out->wlr_output->name);
         server->stats_buffer = stats_menu_show(
             server->layer_overlay, &out->box,
             out->tray_buffer->node.x + tray_stats_pill_x(&out->tray_strip),
             out->tray_strip.stats.w, server->stats,
             glass_fill(&server->config, server->config.decor.tray_opacity));
+        theme_use_output(NULL);
     }
     server_request_tray_redraw(server);
 }
@@ -1371,8 +1388,10 @@ int server_stats_menu_click(FwmServer *server, int row) {
     if (!it->available) return 0;
 
     stats_set_enabled(server->stats, row, !it->enabled);
+    theme_use_output(server_panel_output_name(server, server->stats_buffer));
     stats_menu_redraw(server->stats_buffer, server->stats,
                       glass_fill(&server->config, server->config.decor.tray_opacity));
+    theme_use_output(NULL);
     server_request_tray_redraw(server);
     return 1;
 }

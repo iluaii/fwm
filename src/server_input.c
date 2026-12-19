@@ -394,8 +394,8 @@ static int try_binds(FwmServer *server, struct wlr_keyboard_key_event *event,
 
 /* ── CapsLock on a hold ──────────────────────────────────────────────────
  *
- * With [input] caps_hold_ms set, a tap on CapsLock does nothing whatsoever and
- * only holding it down that long locks. Everything below turns on one fact
+ * With [input] caps_hold_ms set, only holding CapsLock down that long locks;
+ * a tap does nothing, or steps the layout under [input] caps_tap = "layout". Everything below turns on one fact
  * about wlroots: the `key` signal is emitted BEFORE the xkb state is updated,
  * and `update_state` is read after it comes back — so clearing that field is
  * what stops the press from reaching the lock. Nothing else can: by the time a
@@ -417,8 +417,19 @@ static int caps_hold_elapsed(void *data) {
     struct FwmKeyboard *keyboard = data;
     /* Still down — the hold was meant. The key stays claimed until it comes
      * back up, so nothing here has to be undone by the release. */
+    keyboard->caps_held = true;
     caps_lock_toggle(keyboard->wlr_keyboard);
     return 0;
+}
+
+/* [input] caps_tap = "layout": step the locked layout the way a grp:*
+ * toggle would, leaving every modifier as it came. */
+static void caps_next_layout(struct wlr_keyboard *kb) {
+    if (!kb || !kb->keymap) return;
+    xkb_layout_index_t n = xkb_keymap_num_layouts(kb->keymap);
+    if (n < 2) return;
+    wlr_keyboard_notify_modifiers(kb, kb->modifiers.depressed, kb->modifiers.latched,
+                                  kb->modifiers.locked, (kb->modifiers.group + 1) % n);
 }
 
 static void caps_disarm(struct FwmKeyboard *keyboard) {
@@ -456,7 +467,13 @@ static bool caps_hold_gate(struct FwmKeyboard *keyboard,
             if (!keyboard->caps_timer) { event->update_state = true; return false; }
         }
         keyboard->caps_key = event->keycode + 1;
-        wl_event_source_timer_update(keyboard->caps_timer, hold);
+        keyboard->caps_held = false;
+        keyboard->caps_down_ms = event->time_msec;
+        keyboard->caps_armed_ms = hold;
+        /* A timer that cannot be armed still leaves the release to judge the
+         * hold by timestamps, below. */
+        if (wl_event_source_timer_update(keyboard->caps_timer, hold) < 0)
+            wlr_log(WLR_ERROR, "caps: could not arm the hold timer");
         return true;
     }
 
@@ -466,6 +483,15 @@ static bool caps_hold_gate(struct FwmKeyboard *keyboard,
     if (keyboard->caps_key != event->keycode + 1) return false;
     event->update_state = false;   /* xkb never saw the down; it gets no up */
     caps_disarm(keyboard);
+    if (!keyboard->caps_held) {
+        /* The timer has not fired, but the key may still have been down long
+         * enough: a busy loop runs the release before the overdue timer. */
+        uint32_t down = event->time_msec - keyboard->caps_down_ms;
+        if (down >= (uint32_t)keyboard->caps_armed_ms)
+            caps_lock_toggle(keyboard->wlr_keyboard);
+        else if (server->config.input.caps_tap == CAPS_TAP_LAYOUT)
+            caps_next_layout(keyboard->wlr_keyboard);
+    }
     return true;
 }
 
@@ -516,8 +542,9 @@ static void handle_keyboard_key(struct wl_listener *listener, void *data) {
     }
 
     /* Before the lock gate, and before every bind: what this key means is
-     * settled at the lowest level there is, so that a tap on it is nothing
-     * anywhere — in a window, in the launcher, in a password field alike. */
+     * settled at the lowest level there is, so that a tap on it means the
+     * same thing anywhere — in a window, in the launcher, in a password
+     * field alike. */
     if (caps_hold_gate(keyboard, event)) return;
 
     /* Locked: the lock surface owns the keyboard. No binds, no launcher, no

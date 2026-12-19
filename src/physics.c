@@ -93,16 +93,19 @@ struct Engine {
     int wall_desk_h[FWM_DESKTOPS]; /* and how tall each desktop's monitor was */
     int wall_desk_w[FWM_DESKTOPS]; /* and how wide */
 
-    /* Visualiser bars (physics_set_bars). Shapes are built once at a fixed
-     * size and then only ever slid vertically, so a bar changing height costs
-     * one velocity write and no shape rebuild — which matters when it happens
-     * 48 times per bar per second. */
-    b2BodyId bars[PHYSICS_MAX_BARS];
-    int    bar_count;
-    double bar_origin;       /* world x of the row's left edge */
-    double bar_span;         /* px the row covers */
-    double bar_max_h;        /* px the fully-lit bar rises */
-    int    bar_screen_h;
+    /* Visualiser bars (physics_set_bars_desktop). One row per desktop so
+     * multi-monitor setups push windows on every visible screen. Shapes are
+     * built once at a fixed size and then only ever slid vertically, so a bar
+     * changing height costs one velocity write and no shape rebuild — which
+     * matters when it happens 48 times per bar per second. */
+    struct BarRow {
+        b2BodyId bodies[PHYSICS_MAX_BARS];
+        int      count;
+        double   origin;     /* world x of the row's left edge */
+        double   span;       /* px the row covers */
+        double   max_h;      /* px the fully-lit bar rises */
+        int      screen_h;
+    } bar_rows[FWM_DESKTOPS];
     float linear_damping;    /* derived from world->friction */
     double last_gravity;     /* px/s^2 applied last step; wake bodies on change */
     float engine_max_speed;  /* last value pushed into Box2D's own speed limit */
@@ -738,6 +741,11 @@ static double floor_y_for(const PhysicsWorld *world, int d, int screen_h) {
     return y;
 }
 
+double physics_floor_y(const PhysicsWorld *world, int desktop, int screen_h) {
+    if (!world || desktop < 0 || desktop >= FWM_DESKTOPS) return screen_h;
+    return floor_y_for(world, desktop, screen_h);
+}
+
 static void rebuild_walls(struct Engine *eng, PhysicsWorld *world, int screen_w, int screen_h) {
     /* The floor and ceiling stand at the edges of the space bars left free,
      * which is the whole screen unless [physics] solid_bars says otherwise. */
@@ -828,12 +836,18 @@ static void rebuild_walls(struct Engine *eng, PhysicsWorld *world, int screen_w,
 
 /* ── visualiser bars ─────────────────────────────────────────────────── */
 
-static void bars_destroy(struct Engine *eng) {
-    for (int i = 0; i < eng->bar_count; i++) {
-        if (B2_IS_NON_NULL(eng->bars[i])) b2DestroyBody(eng->bars[i]);
-        eng->bars[i] = b2_nullBodyId;
+static void bars_destroy_row(struct BarRow *row) {
+    for (int i = 0; i < row->count; i++) {
+        if (B2_IS_NON_NULL(row->bodies[i])) b2DestroyBody(row->bodies[i]);
+        row->bodies[i] = b2_nullBodyId;
     }
-    eng->bar_count = 0;
+    row->count = 0;
+}
+
+void physics_clear_bars(PhysicsWorld *world) {
+    struct Engine *eng = engine_of(world);
+    if (!eng) return;
+    for (int d = 0; d < FWM_DESKTOPS; d++) bars_destroy_row(&eng->bar_rows[d]);
 }
 
 /* Where the CENTRE of bar i sits when it is lit to `level`. The box is a fixed
@@ -841,22 +855,22 @@ static void bars_destroy(struct Engine *eng) {
  * the whole box below the floor line rather than shrinking it — a shape that
  * changed size every frame would rebuild its contact manifold every frame, and
  * a window standing on it would judder. */
-static double bar_center_y(const struct Engine *eng, double level) {
-    double top = (double)eng->bar_screen_h - level * eng->bar_max_h;
-    return top + eng->bar_max_h / 2.0;
+static double bar_center_y(const struct BarRow *row, double level) {
+    double top = (double)row->screen_h - level * row->max_h;
+    return top + row->max_h / 2.0;
 }
 
-static void bars_build(struct Engine *eng, PhysicsWorld *world, int count,
-                       double origin_x, double span_w, double max_h, int screen_h) {
-    bars_destroy(eng);
+static void bars_build_row(struct Engine *eng, struct BarRow *row, int count,
+                           double origin_x, double span_w, double max_h, int screen_h) {
+    bars_destroy_row(row);
     if (count <= 0) return;
     if (count > PHYSICS_MAX_BARS) count = PHYSICS_MAX_BARS;
 
-    eng->bar_count    = count;
-    eng->bar_origin   = origin_x;
-    eng->bar_span     = span_w;
-    eng->bar_max_h    = max_h;
-    eng->bar_screen_h = screen_h;
+    row->count    = count;
+    row->origin   = origin_x;
+    row->span     = span_w;
+    row->max_h    = max_h;
+    row->screen_h = screen_h;
 
     double bw = span_w / (double)count;
 
@@ -864,8 +878,8 @@ static void bars_build(struct Engine *eng, PhysicsWorld *world, int count,
         b2BodyDef bd = b2DefaultBodyDef();
         bd.type = b2_kinematicBody;
         bd.position = (b2Vec2){ px2m(origin_x + (i + 0.5) * bw),
-                                px2m(bar_center_y(eng, 0.0)) };
-        eng->bars[i] = b2CreateBody(eng->world, &bd);
+                                px2m(bar_center_y(row, 0.0)) };
+        row->bodies[i] = b2CreateBody(eng->world, &bd);
 
         b2ShapeDef sd = b2DefaultShapeDef();
         /* Barely bouncy on purpose. The toss comes from the bar's own upward
@@ -880,50 +894,50 @@ static void bars_build(struct Engine *eng, PhysicsWorld *world, int count,
         sd.enableHitEvents = false;
         sd.filter = filter_for_wall();
         b2Polygon box = b2MakeBox(px2m(bw / 2.0), px2m(max_h / 2.0));
-        b2CreatePolygonShape(eng->bars[i], &sd, &box);
+        b2CreatePolygonShape(row->bodies[i], &sd, &box);
     }
-    (void)world;
 }
 
-void physics_set_bars(PhysicsWorld *world, const float *levels, int count,
-                      double origin_x, double span_w, double max_h,
-                      int screen_h, double max_rise, double dt) {
+void physics_set_bars_desktop(PhysicsWorld *world, int desktop,
+                              const float *levels, int count,
+                              double origin_x, double span_w, double max_h,
+                              int screen_h, double max_rise, double dt) {
     struct Engine *eng = engine_of(world);
-    if (!eng) return;
+    if (!eng || desktop < 0 || desktop >= FWM_DESKTOPS) return;
+    struct BarRow *row = &eng->bar_rows[desktop];
 
     if (count <= 0 || !levels || span_w <= 0.0 || max_h <= 0.0 || dt <= 0.0) {
-        bars_destroy(eng);
+        bars_destroy_row(row);
         return;
     }
     if (count > PHYSICS_MAX_BARS) count = PHYSICS_MAX_BARS;
 
     /* Anything that changes the row's geometry rather than its levels — a
      * different bar count, a resized screen, a config reload — rebuilds it. */
-    if (eng->bar_count != count || eng->bar_span != span_w ||
-        eng->bar_max_h != max_h || eng->bar_screen_h != screen_h) {
-        bars_build(eng, world, count, origin_x, span_w, max_h, screen_h);
+    if (row->count != count || row->span != span_w ||
+        row->max_h != max_h || row->screen_h != screen_h) {
+        bars_build_row(eng, row, count, origin_x, span_w, max_h, screen_h);
     }
 
     double bw = span_w / (double)count;
 
-    /* The row follows the active desktop, so switching desktops moves it a
-     * whole screen sideways. Sliding there would sweep every window on the way
-     * into the far wall, so drop the row flat and teleport it instead. */
-    bool moved = eng->bar_origin != origin_x;
-    if (moved) eng->bar_origin = origin_x;
+    /* Switching monitors/strides moves a row sideways; teleport flat rather
+     * than sweeping windows sideways into the fence. */
+    bool moved = row->origin != origin_x;
+    if (moved) row->origin = origin_x;
 
     for (int i = 0; i < count; i++) {
-        b2BodyId body = eng->bars[i];
+        b2BodyId body = row->bodies[i];
         if (B2_IS_NULL(body)) continue;
 
         double level = levels[i];
         if (level < 0.0) level = 0.0;
         if (level > 1.0) level = 1.0;
-        double want_y = bar_center_y(eng, level);
+        double want_y = bar_center_y(row, level);
         double want_x = origin_x + (i + 0.5) * bw;
 
         if (moved) {
-            b2Body_SetTransform(body, (b2Vec2){ px2m(want_x), px2m(bar_center_y(eng, 0.0)) },
+            b2Body_SetTransform(body, (b2Vec2){ px2m(want_x), px2m(bar_center_y(row, 0.0)) },
                                 b2MakeRot(0.0f));
             b2Body_SetLinearVelocity(body, (b2Vec2){0.0f, 0.0f});
             continue;

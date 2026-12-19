@@ -45,7 +45,6 @@ struct FwmCava {
 
     int mode;
     int bars;
-    int screen_w, screen_h;
 
     float level[CONFIG_MAX_BARS];   /* smoothed, 0..1 — what is drawn AND pushed */
     float target[CONFIG_MAX_BARS];  /* this frame's raw spectrum */
@@ -71,12 +70,21 @@ struct FwmCava {
     /* Seconds since the capture last had anything new. See the tick. */
     double starved;
 
-    /* Drawing. NULL for a physical-only row. */
-    struct wlr_scene_tree *tree;
-    struct wlr_scene_rect *rect[CONFIG_MAX_BARS];
-    double drawn_height;            /* height the tree was last positioned for */
-    double drawn_opacity;
-    unsigned drawn_theme_gen;
+    /* Drawing: one strip per monitor, none for a physical-only row. Each wears
+     * its own monitor's palette (theme_get_output), because theme_get() follows
+     * the cursor and the bars on the screen you left would change colour the
+     * moment you jumped to the other one. */
+    struct wlr_scene_tree *parent;
+    int nstrips;
+    struct CavaStrip {
+        struct wlr_scene_tree *tree;
+        struct wlr_scene_rect *rect[CONFIG_MAX_BARS];
+        char   output[64];
+        int    x, top, bottom, w;   /* layout px: left edge, monitor top, floor, width */
+        double drawn_height;        /* height the tree was last positioned for */
+        double drawn_opacity;
+        unsigned drawn_theme_gen;
+    } strip[CAVA_MAX_STRIPS];
 };
 
 /* ── fft ─────────────────────────────────────────────────────────────── */
@@ -148,66 +156,120 @@ static void rebuild_bins(FwmCava *c, int rate, double min_hz, double max_hz) {
 
 /* ── drawing ─────────────────────────────────────────────────────────── */
 
-static void cava_build_rects(FwmCava *c, struct wlr_scene_tree *parent, double height) {
-    c->tree = wlr_scene_tree_create(parent);
-    if (!c->tree) return;
-    wlr_scene_node_set_position(&c->tree->node, 0, c->screen_h - (int)lround(height));
-    c->drawn_height = height;
+/* The bars rise out of this strip's floor but never past its monitor's top:
+ * the strips share one background layer, and a row taller than a short screen
+ * would stand on the monitor above it. */
+static double strip_height(const struct CavaStrip *st, double height) {
+    double room = st->bottom - st->top;
+    if (room < 0.0) room = 0.0;
+    return height < room ? height : room;
+}
 
-    const FwmTheme *thm = theme_get();
+static void cava_build_strip(FwmCava *c, struct CavaStrip *st, double height) {
+    st->tree = wlr_scene_tree_create(c->parent);
+    if (!st->tree) return;
+    height = strip_height(st, height);
+    wlr_scene_node_set_position(&st->tree->node, st->x, st->bottom - (int)lround(height));
+    st->drawn_height = height;
+
+    const FwmTheme *thm = theme_get_output(st->output);
     float col[4] = { (float)thm->accent[0], (float)thm->accent[1], (float)thm->accent[2], 1.0f };
     for (int i = 0; i < c->bars; i++) {
-        c->rect[i] = wlr_scene_rect_create(c->tree, 1, 1, col);
-        if (c->rect[i]) wlr_scene_node_set_enabled(&c->rect[i]->node, false);
+        st->rect[i] = wlr_scene_rect_create(st->tree, 1, 1, col);
+        if (st->rect[i]) wlr_scene_node_set_enabled(&st->rect[i]->node, false);
     }
-    c->drawn_theme_gen = theme_generation();
+    st->drawn_theme_gen = theme_generation();
+    st->drawn_opacity = -1.0;   /* the build colour is opaque; force the first recolour */
 }
 
 static void cava_draw(FwmCava *c, const CavaConfig *cfg) {
-    if (!c->tree) return;
+    for (int s = 0; s < c->nstrips; s++) {
+        struct CavaStrip *st = &c->strip[s];
+        if (!st->tree) continue;
+        double height = strip_height(st, cfg->height);
 
-    double height = cfg->height;
-    if (c->drawn_height != height) {
-        wlr_scene_node_set_position(&c->tree->node, 0, c->screen_h - (int)lround(height));
-        c->drawn_height = height;
-    }
-
-    /* The bars follow [decor] color_source like every other island does, so a
-     * new wallpaper repaints them too. */
-    unsigned gen = theme_generation();
-    bool recolor = gen != c->drawn_theme_gen || cfg->opacity != c->drawn_opacity;
-    float col[4];
-    if (recolor) {
-        const FwmTheme *thm = theme_get();
-        /* Premultiplied: wlr_scene_rect takes the colour straight to the
-         * renderer, and an unpremultiplied one washes out over the wallpaper. */
-        float a = (float)cfg->opacity;
-        col[0] = (float)thm->accent[0] * a;
-        col[1] = (float)thm->accent[1] * a;
-        col[2] = (float)thm->accent[2] * a;
-        col[3] = a;
-        c->drawn_theme_gen = gen;
-        c->drawn_opacity   = cfg->opacity;
-    }
-
-    double slot = (double)c->screen_w / c->bars;
-    int bw = (int)lround(slot - cfg->gap);
-    if (bw < 1) bw = 1;
-
-    for (int i = 0; i < c->bars; i++) {
-        struct wlr_scene_rect *r = c->rect[i];
-        if (!r) continue;
-        if (recolor) wlr_scene_rect_set_color(r, col);
-
-        int bh = (int)lround(c->level[i] * height);
-        if (bh < 1) {
-            wlr_scene_node_set_enabled(&r->node, false);
-            continue;
+        if (st->drawn_height != height) {
+            wlr_scene_node_set_position(&st->tree->node, st->x,
+                                        st->bottom - (int)lround(height));
+            st->drawn_height = height;
         }
-        wlr_scene_rect_set_size(r, bw, bh);
-        wlr_scene_node_set_position(&r->node, (int)lround(i * slot),
-                                    (int)lround(height) - bh);
-        wlr_scene_node_set_enabled(&r->node, true);
+
+        /* A new wallpaper repaints the bars too, like every other island. */
+        unsigned gen = theme_generation();
+        bool recolor = gen != st->drawn_theme_gen || cfg->opacity != st->drawn_opacity;
+        float col[4];
+        if (recolor) {
+            const FwmTheme *thm = theme_get_output(st->output);
+            /* Premultiplied: wlr_scene_rect takes the colour straight to the
+             * renderer, and an unpremultiplied one washes out over the wallpaper. */
+            float a = (float)cfg->opacity;
+            col[0] = (float)thm->accent[0] * a;
+            col[1] = (float)thm->accent[1] * a;
+            col[2] = (float)thm->accent[2] * a;
+            col[3] = a;
+            st->drawn_theme_gen = gen;
+            st->drawn_opacity   = cfg->opacity;
+        }
+
+        double slot = (double)st->w / c->bars;
+        int bw = (int)lround(slot - cfg->gap);
+        if (bw < 1) bw = 1;
+
+        for (int i = 0; i < c->bars; i++) {
+            struct wlr_scene_rect *r = st->rect[i];
+            if (!r) continue;
+            if (recolor) wlr_scene_rect_set_color(r, col);
+
+            int bh = (int)lround(c->level[i] * height);
+            if (bh < 1) {
+                wlr_scene_node_set_enabled(&r->node, false);
+                continue;
+            }
+            wlr_scene_rect_set_size(r, bw, bh);
+            wlr_scene_node_set_position(&r->node, (int)lround(i * slot),
+                                        (int)lround(height) - bh);
+            wlr_scene_node_set_enabled(&r->node, true);
+        }
+    }
+}
+
+static bool strip_same_place(const struct CavaStrip *st, const CavaStripSpec *sp) {
+    return st->x == sp->x && st->top == sp->top && st->w == sp->w &&
+           strcmp(st->output, sp->output ? sp->output : "") == 0;
+}
+
+void cava_set_strips(FwmCava *c, const CavaStripSpec *specs, int n, double height) {
+    if (!c) return;
+    if (!(c->mode & CAVA_MODE_VISUAL) || !c->parent) n = 0;
+    if (n > CAVA_MAX_STRIPS) n = CAVA_MAX_STRIPS;
+
+    /* Called every tick, so the floor follows a panel that reserved or gave
+     * back space. The same monitors in the same places only move: rebuilding
+     * would recreate up to CAVA_MAX_STRIPS * bars rects for nothing. */
+    bool same = n == c->nstrips;
+    for (int i = 0; same && i < n; i++) same = strip_same_place(&c->strip[i], &specs[i]);
+    if (same) {
+        for (int i = 0; i < n; i++) {
+            struct CavaStrip *st = &c->strip[i];
+            if (st->bottom == specs[i].bottom) continue;
+            st->bottom = specs[i].bottom;
+            st->drawn_height = -1.0;   /* cava_draw repositions the tree */
+        }
+        return;
+    }
+
+    for (int s = 0; s < c->nstrips; s++)
+        if (c->strip[s].tree) wlr_scene_node_destroy(&c->strip[s].tree->node);
+    memset(c->strip, 0, sizeof(c->strip));
+    c->nstrips = 0;
+    for (int i = 0; i < n; i++) {
+        struct CavaStrip *st = &c->strip[c->nstrips++];
+        snprintf(st->output, sizeof(st->output), "%s", specs[i].output ? specs[i].output : "");
+        st->x = specs[i].x;
+        st->top = specs[i].top;
+        st->bottom = specs[i].bottom;
+        st->w = specs[i].w;
+        cava_build_strip(c, st, height);
     }
 }
 
@@ -243,25 +305,49 @@ FwmCava *cava_create(struct wlr_scene_tree *parent, const CavaConfig *cfg,
     c->bars      = cfg->bars;
     if (c->bars < 2) c->bars = 2;
     if (c->bars > CONFIG_MAX_BARS) c->bars = CONFIG_MAX_BARS;
-    c->screen_w  = screen_w;
-    c->screen_h  = screen_h;
+    c->parent    = parent;
 
     for (int i = 0; i < FFT_SIZE; i++)
         c->window[i] = 0.5f - 0.5f * (float)cos(2.0 * M_PI * i / (FFT_SIZE - 1));
 
-    if (cfg->mode & CAVA_MODE_VISUAL) cava_build_rects(c, parent, cfg->height);
-
+    /* The strips come from cava_set_strips: the caller knows the monitors. */
     return c;
 }
 
 void cava_destroy(FwmCava *c) {
     if (!c) return;
-    if (c->tree) wlr_scene_node_destroy(&c->tree->node);
+    for (int s = 0; s < c->nstrips; s++)
+        if (c->strip[s].tree) wlr_scene_node_destroy(&c->strip[s].tree->node);
     audio_destroy(c->audio);
     free(c);
 }
 
 int cava_mode(const FwmCava *c) { return c ? c->mode : CAVA_MODE_OFF; }
+
+int cava_bars(const FwmCava *c) { return c ? c->bars : 0; }
+
+void cava_set_bars(FwmCava *c, int bars) {
+    if (!c) return;
+    if (bars < 2) bars = 2;
+    if (bars > CONFIG_MAX_BARS) bars = CONFIG_MAX_BARS;
+    if (bars == c->bars) return;
+    c->bars = bars;
+    c->binned_rate = 0;   /* the bands are cut for a bar count */
+    memset(c->level, 0, sizeof(c->level));
+    memset(c->target, 0, sizeof(c->target));
+    /* Each strip holds one rect per bar; the next cava_set_strips builds them
+     * again at the new count. */
+    for (int s = 0; s < c->nstrips; s++)
+        if (c->strip[s].tree) wlr_scene_node_destroy(&c->strip[s].tree->node);
+    memset(c->strip, 0, sizeof(c->strip));
+    c->nstrips = 0;
+}
+
+void cava_raise(FwmCava *c) {
+    if (!c) return;
+    for (int s = 0; s < c->nstrips; s++)
+        if (c->strip[s].tree) wlr_scene_node_raise_to_top(&c->strip[s].tree->node);
+}
 
 bool cava_dead(const FwmCava *c) {
     if (!c || c->synthetic) return false;
@@ -288,12 +374,17 @@ bool cava_busy(const FwmCava *c) {
 
 void cava_tick(FwmCava *c, const CavaConfig *cfg, double dt) {
     if (!c || !cfg) return;
+    /* The look advances by at most one 60 Hz frame, like every other UI
+     * animation: after a stall the wave would otherwise jump and the decay
+     * drop a dozen frames at once. `starved` keeps real time — it measures
+     * how long the sink has been silent, not how the bars look. */
+    double step = dt < 0.0 ? 0.0 : dt > 1.0 / 60.0 ? 1.0 / 60.0 : dt;
 
     if (c->synthetic) {
         /* A wave that travels along the row plus a slow whole-row swell, so a
          * single screenshot shows bars at many different heights and a window
          * dropped on top gets tipped rather than lifted straight up. */
-        c->phase += dt * 2.0;
+        c->phase += step * 2.0;
         double swell = 0.55 + 0.45 * sin(c->phase * 0.7);
         for (int i = 0; i < c->bars; i++) {
             double t = (double)i / c->bars;
@@ -353,9 +444,9 @@ void cava_tick(FwmCava *c, const CavaConfig *cfg, double dt) {
 
     /* Attack instantly, decay slowly — a bar that eased upward would round off
      * every transient, which is the only part of a beat worth showing. The
-     * decay factor is raised to dt*60 so a slow frame decays by the same
-     * amount of TIME rather than by the same amount per frame. */
-    double fall = pow(cfg->smoothing, dt * 60.0);
+     * decay factor is raised to step*60, so a frame faster than 60 Hz decays
+     * by its share of one. */
+    double fall = pow(cfg->smoothing, step * 60.0);
     for (int i = 0; i < c->bars; i++) {
         if (c->target[i] >= c->level[i]) c->level[i] = c->target[i];
         else c->level[i] = (float)(c->level[i] * fall + c->target[i] * (1.0 - fall));

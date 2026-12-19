@@ -44,6 +44,7 @@
 #include "space_draw.h"
 #include "wptrans.h"
 #include "winfx.h"
+#include "cava.h"
 #include "expo.h"
 #include "group.h"
 #include "shadow.h"
@@ -649,6 +650,11 @@ FwmOutput *server_panel_output(FwmServer *server, struct wlr_scene_buffer *buf) 
     /* One pixel in, because the node's own corner sits exactly on the edge and
      * a box test is half-open on that side. */
     return server_output_at(server, lx + 1, ly + 1);
+}
+
+const char *server_panel_output_name(FwmServer *server, struct wlr_scene_buffer *buf) {
+    FwmOutput *o = server_panel_output(server, buf);
+    return o ? o->wlr_output->name : NULL;
 }
 
 FwmOutput *server_active_output(FwmServer *server) {
@@ -1360,6 +1366,7 @@ static void output_build_wallpaper(FwmOutput *out) {
     if (out->space_draw) space_draw_raise(out->space_draw);
     if (out->grass) grass_raise(out->grass);
     if (out->star_draw) star_draw_raise(out->star_draw);
+    if (server->cava) cava_raise(server->cava);
 }
 
 /* This monitor's grass, along the bottom of it. */
@@ -1582,10 +1589,16 @@ static void server_output_layout_update(FwmServer *server) {
 
     server_views_place(server);
 
-    /* The bars are built for a screen's width. -1 is "no mode applied", which
-     * forces the rebuild even though the configured mode did not change. */
-    server->cava_applied = -1;
-    server_cava_sync(server);
+    /* The bars are built per monitor. Update the strips in place when the
+     * instance is already running the right mode, and keep them above the
+     * wallpapers just built. */
+    if (server->cava && cava_mode(server->cava) == server->config.cava.mode) {
+        server_cava_update_strips(server);
+        cava_raise(server->cava);
+    } else {
+        server->cava_applied = -1;
+        server_cava_sync(server);
+    }
 
     server_request_tray_redraw(server);
 

@@ -64,6 +64,13 @@ struct FwmKeyboard {
      * one says nothing about the other. */
     uint32_t caps_key;
     struct wl_event_source *caps_timer;
+    /* The held CapsLock has already locked: its release is then not a tap. */
+    bool caps_held;
+    /* When the claimed press went down and the hold it was armed with. A
+     * stalled loop can hand us the release before the overdue timer, and only
+     * the key's own timestamps then tell a hold from a tap. */
+    uint32_t caps_down_ms;
+    int caps_armed_ms;
 };
 
 /* ── server.c ─────────────────────────────────────────────────────────── */
@@ -82,6 +89,7 @@ void server_video_sync(FwmServer *server);
  * leave it be. Called from the tick, so `fwmctl set cava.mode` and a config
  * reload both land through the same path. */
 void server_cava_sync(FwmServer *server);
+void server_cava_update_strips(FwmServer *server);
 /* Bring the collision mixer in line with [sound]: start it, stop it, or just
  * push a new volume at it. Called from the tick, like the cava sync. */
 void server_sound_sync(FwmServer *server);

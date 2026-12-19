@@ -42,6 +42,7 @@
 #include "sidebar.h"
 #include "group.h"
 #include "glass.h"
+#include "cava.h"
 #include "bgjob.h"
 #include "wptrans.h"
 #include "star_draw.h"
@@ -751,6 +752,7 @@ static void wallpaper_swap_in(FwmServer *server, FwmOutput *out, FwmWallpaper *w
     if (out->space_draw) space_draw_raise(out->space_draw);
     if (out->grass) grass_raise(out->grass);
     if (out->star_draw) star_draw_raise(out->star_draw);
+    if (server->cava) cava_raise(server->cava);
 }
 
 static void wallpaper_job_work(void *data) {

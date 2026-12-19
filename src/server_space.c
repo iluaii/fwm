@@ -29,6 +29,7 @@
 
 #include "server.h"
 #include "view.h"
+#include "cava.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -203,6 +204,7 @@ static void space_frame(FwmServer *server) {
             space_draw_raise(out->space_draw);
             if (out->grass) grass_raise(out->grass);
             if (out->star_draw) star_draw_raise(out->star_draw);
+            if (server->cava) cava_raise(server->cava);
             quiet = true;
         }
         space_draw_place(out->space_draw, out->box.x, out->box.y);

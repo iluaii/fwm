@@ -836,6 +836,7 @@ static void load_input(toml_table_t *root, FwmConfig *cfg) {
     in->repeat_rate  = 25;
     in->repeat_delay = 600;
     in->caps_hold_ms = 0;
+    in->caps_tap     = CAPS_TAP_NONE;
     in->knob_accel   = 4;
     in->seam_nearest = 1;
 
@@ -873,6 +874,18 @@ static void load_input(toml_table_t *root, FwmConfig *cfg) {
         if (d.u.i >= 0 && d.u.i <= 5000) in->caps_hold_ms = (int)d.u.i;
         else config_report_error(cfg, "[input] caps_hold_ms %lld out of range 0..5000 — using %d",
                                  (long long)d.u.i, in->caps_hold_ms);
+    }
+    d = toml_string_in(tbl, "caps_tap");
+    if (d.ok) {
+        if (strcmp(d.u.s, "layout") == 0) in->caps_tap = CAPS_TAP_LAYOUT;
+        else if (strcmp(d.u.s, "none") == 0) in->caps_tap = CAPS_TAP_NONE;
+        else config_report_error(cfg, "[input] caps_tap \"%s\" is not none or layout — keeping none",
+                                 d.u.s);
+        free(d.u.s);
+    } else if (toml_key_exists(tbl, "caps_tap")) {
+        /* `caps_tap = true` reads like it should work; say why it does not
+         * rather than leave the key quietly doing nothing. */
+        config_report_error(cfg, "[input] caps_tap must be a string, \"none\" or \"layout\" — keeping none");
     }
     d = toml_int_in(tbl, "knob_accel");
     if (d.ok) {

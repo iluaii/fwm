@@ -1184,6 +1184,8 @@ void server_panel_to_active_output(FwmServer *server, struct wlr_scene_buffer *p
  * the desktop column is the PRIMARY monitor's size and is the wrong screen
  * everywhere else. Falls back to the column when there is no monitor yet. */
 void server_active_output_box(FwmServer *server, struct wlr_box *box);
+/* Connector name of the monitor a panel sits on, or NULL when off-screen. */
+const char *server_panel_output_name(FwmServer *server, struct wlr_scene_buffer *buf);
 
 /* Every window and ghost put back where it belongs. Call after anything that
  * changes which monitor shows which desktop. */

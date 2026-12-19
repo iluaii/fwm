@@ -2010,6 +2010,75 @@ static void test_caps_hold(void) {
     CHECK_INT(cfg.input.caps_hold_ms, 0);
     config_free(&cfg);
     drop_config();
+
+    CASE("a tap does nothing unless asked");
+    p = write_config(
+        "[binds]\n\"super+q\" = \"killclient\"\n"
+        "[input]\ncaps_hold_ms = 400\n");
+    config_load(&cfg, p);
+    CHECK_INT(cfg.error_count, 0);
+    CHECK_INT(cfg.input.caps_tap, CAPS_TAP_NONE);
+    config_free(&cfg);
+    drop_config();
+
+    CASE("a tap on CapsLock can switch the layout");
+    p = write_config(
+        "[binds]\n\"super+q\" = \"killclient\"\n"
+        "[input]\ncaps_hold_ms = 400\ncaps_tap = \"layout\"\n");
+    config_load(&cfg, p);
+    CHECK_INT(cfg.error_count, 0);
+    CHECK_INT(cfg.input.caps_tap, CAPS_TAP_LAYOUT);
+    config_free(&cfg);
+    drop_config();
+
+    CASE("and \"none\" says so out loud");
+    p = write_config(
+        "[binds]\n\"super+q\" = \"killclient\"\n"
+        "[input]\ncaps_tap = \"none\"\n");
+    config_load(&cfg, p);
+    CHECK_INT(cfg.error_count, 0);
+    CHECK_INT(cfg.input.caps_tap, CAPS_TAP_NONE);
+    config_free(&cfg);
+    drop_config();
+
+    CASE("an unknown tap action is reported and ignored");
+    p = write_config(
+        "[binds]\n\"super+q\" = \"killclient\"\n"
+        "[input]\ncaps_tap = \"escape\"\n");
+    config_load(&cfg, p);
+    CHECK_INT(cfg.error_count, 1);
+    CHECK_INT(cfg.input.caps_tap, CAPS_TAP_NONE);
+    config_free(&cfg);
+    drop_config();
+
+    /* `caps_tap = true` reads as if it should work; it must not be dropped
+     * without a word. */
+    CASE("a tap that is not a string is reported");
+    p = write_config(
+        "[binds]\n\"super+q\" = \"killclient\"\n"
+        "[input]\ncaps_tap = true\n");
+    config_load(&cfg, p);
+    CHECK_INT(cfg.error_count, 1);
+    CHECK_INT(cfg.input.caps_tap, CAPS_TAP_NONE);
+    config_free(&cfg);
+    drop_config();
+
+    CASE("input.caps_tap is a runtime option");
+    p = write_config("[binds]\n\"super+q\" = \"killclient\"\n");
+    config_load(&cfg, p);
+    const ConfigOption *tap = config_option_find("input.caps_tap");
+    CHECK_NOT_NULL(tap);
+    if (tap) {
+        char err[128], val[32];
+        CHECK(config_option_set(&cfg, tap, "1", err, sizeof(err)));
+        CHECK_INT(cfg.input.caps_tap, CAPS_TAP_LAYOUT);
+        config_option_get(&cfg, tap, val, sizeof(val));
+        CHECK_STR(val, "1");
+        CHECK(!config_option_set(&cfg, tap, "2", err, sizeof(err)));
+        CHECK_INT(cfg.input.caps_tap, CAPS_TAP_LAYOUT);
+    }
+    config_free(&cfg);
+    drop_config();
 }
 
 static void test_space(void) {

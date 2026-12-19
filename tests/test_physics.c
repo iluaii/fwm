@@ -426,6 +426,108 @@ static void test_a_window_wider_than_the_glass_stays_put(void) {
     physics_destroy(&w);
 }
 
+/* The visualiser's rows, one per desktop. A step sets every row the way the
+ * tick does: `lit` rows at half height, the rest asked to go away. */
+static const float HALF[64] = {
+    0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,
+    0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,
+    0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,
+    0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,0.5f,
+};
+
+static void run_bars(PhysicsWorld *w, int frames, const int count[2], double max_h) {
+    for (int i = 0; i < frames; i++) {
+        for (int d = 0; d < 2; d++)
+            physics_set_bars_desktop(w, d, HALF, count[d], (double)d * SW, SW,
+                                     max_h, SH, 2000.0, DT);
+        physics_step(w, SW, SH, 0, 0, 0, DT);
+    }
+}
+
+/* Two desktops on two monitors, each with its own row — of a different bar
+ * count, as two differently wide screens would have — and a window on each
+ * stands on its own row. */
+static void test_bar_rows_per_desktop(void) {
+    CASE("bar rows per desktop");
+    PhysicsWorld w;
+    physics_init(&w);
+    w.gravity_scale = 1.0;
+
+    PhysicsBody *a = physics_sync_body(&w, 1, 400, 100, 400, 300, SW);
+    PhysicsBody *b = physics_sync_body(&w, 2, SW + 400, 100, 400, 300, SW);
+    CHECK_NOT_NULL(a);
+    CHECK_NOT_NULL(b);
+    int both[2] = { 32, 48 };
+    run_bars(&w, 240, both, 200.0);
+    a = physics_find_body(&w, 1);
+    b = physics_find_body(&w, 2);
+    CHECK_DBL(a->y + 300, SH - 100.0, 8.0);
+    CHECK_DBL(b->y + 300, SH - 100.0, 8.0);
+
+    /* Desktop 0's row goes (its monitor turned off): that window drops to the
+     * floor, and the other keeps standing on its bars. */
+    CASE("one row dropped, the other kept");
+    int one[2] = { 0, 48 };
+    run_bars(&w, 240, one, 200.0);
+    a = physics_find_body(&w, 1);
+    b = physics_find_body(&w, 2);
+    CHECK_DBL(a->y + 300, (double)SH, 8.0);
+    CHECK_DBL(b->y + 300, SH - 100.0, 8.0);
+
+    /* A new bar count rebuilds the row where it stood. */
+    CASE("bar count changed");
+    int fewer[2] = { 0, 16 };
+    run_bars(&w, 120, fewer, 200.0);
+    b = physics_find_body(&w, 2);
+    CHECK_DBL(b->y + 300, SH - 100.0, 8.0);
+
+    /* push = 0 hands the rows no height: they go rather than lie flat. */
+    CASE("no height, no row");
+    run_bars(&w, 240, both, 0.0);
+    a = physics_find_body(&w, 1);
+    b = physics_find_body(&w, 2);
+    CHECK_DBL(a->y + 300, (double)SH, 8.0);
+    CHECK_DBL(b->y + 300, (double)SH, 8.0);
+    physics_destroy(&w);
+}
+
+/* physics_clear_bars takes every row out at once — what a mode change and a
+ * dead capture do. */
+static void test_clear_bars_drops_every_row(void) {
+    CASE("clear bars");
+    PhysicsWorld w;
+    physics_init(&w);
+    w.gravity_scale = 1.0;
+
+    physics_sync_body(&w, 1, 400, 100, 400, 300, SW);
+    physics_sync_body(&w, 2, SW + 400, 100, 400, 300, SW);
+    int both[2] = { 32, 32 };
+    run_bars(&w, 240, both, 200.0);
+    physics_clear_bars(&w);
+    run(&w, 240);
+    PhysicsBody *a = physics_find_body(&w, 1);
+    PhysicsBody *b = physics_find_body(&w, 2);
+    CHECK_NOT_NULL(a);
+    CHECK_NOT_NULL(b);
+    CHECK_DBL(a->y + 300, (double)SH, 8.0);
+    CHECK_DBL(b->y + 300, (double)SH, 8.0);
+    physics_destroy(&w);
+}
+
+/* The visualiser stands its drawn rows on this, so it has to agree with where
+ * windows actually rest. */
+static void test_floor_y_matches_the_floor(void) {
+    CASE("floor_y");
+    PhysicsWorld w;
+    physics_init(&w);
+    w.inset_bottom = 64;
+    w.desktop_h[1] = 800;
+    CHECK_DBL(physics_floor_y(&w, 0, SH), SH - 64.0, 0.01);
+    CHECK_DBL(physics_floor_y(&w, 1, SH), 800 - 64.0, 0.01);
+    CHECK_DBL(physics_floor_y(&w, -1, SH), (double)SH, 0.01);
+    physics_destroy(&w);
+}
+
 int main(void) {
     test_wall_holds_a_line();
     test_solid_bars_raise_the_floor();
@@ -442,5 +544,8 @@ int main(void) {
     test_planes_pass_through();
     test_hp_follows_mass_and_toughness();
     test_hp_freeze_pins_and_releases();
+    test_bar_rows_per_desktop();
+    test_clear_bars_drops_every_row();
+    test_floor_y_matches_the_floor();
     return t_report("physics");
 }

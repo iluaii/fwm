@@ -733,8 +733,10 @@ live         = 1.0
 #   "both"      draw them and let them throw your windows around
 #
 # The physical half only works on a desktop in physics mode (a tiled or floating
-# desktop owns its geometry, so nothing there can be pushed), and the row stands
-# on the floor of the desktop you are looking at.
+# desktop owns its geometry, so nothing there can be pushed). Every monitor gets
+# its own row, standing on the floor of the desktop it shows and coloured from
+# that monitor's wallpaper; with [physics] solid_bars the floor, and the drawn
+# bars with it, sit on top of a bottom dock.
 #
 # Captures through PipeWire or PulseAudio, whichever is already running — fwm
 # never starts a sound server of its own. With neither running, no bars.
@@ -743,7 +745,8 @@ mode        = "off"
 # How many bands. Each one is a real body in the world while physical, so this
 # is a cost and not just a number: 48 across 1080p is a ~22px bar.
 bars        = 48
-# Px the loudest band reaches, and the px gap between bars.
+# Px the loudest band reaches (never past the top of a shorter monitor), and
+# the px gap between bars.
 height      = 160
 gap         = 3
 # Spectrum gain. Raise it if the bars barely move at your usual volume.
@@ -1041,6 +1044,12 @@ repeat_delay = 600
 # what the keymap says it does, so a CapsLock moved by kbd_options moves with
 # it, and one remapped into an Escape is left out of this entirely.
 #caps_hold_ms = 400
+# What that idle tap does instead: "none" (default) or "layout", the next
+# kbd_layout — CapsLock switches the layout on a tap and still locks on a hold.
+# Needs caps_hold_ms and two or more kbd_layout entries. Use it in place of a
+# grp:caps_toggle in kbd_options, not beside it: that option stops the key being
+# CapsLock at all, and the hold would then have nothing to lock.
+#caps_tap = "layout"
 # How far one detent of a keyboard knob may step when it is SPUN rather than
 # clicked, in the ring, the launcher and the desktop strip: a turn that keeps
 # going earns up to this many rows per click, and one pause puts it back to

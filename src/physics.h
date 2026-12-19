@@ -290,7 +290,7 @@ void physics_freeze_hp(PhysicsWorld *world, int freeze);
  * cost and not just an array bound; it matches CONFIG_MAX_BARS. */
 #define PHYSICS_MAX_BARS 128
 
-/* Stand a row of `count` bars on the floor, spanning `span_w` px starting at
+/* Stand desktop `desktop`'s row of `count` bars on the floor, spanning `span_w` px starting at
  * world x `origin_x`, with bar i rising `levels[i]` (0..1) of `max_h` px.
  *
  * The bars are KINEMATIC, not static: a static body moved by teleporting it
@@ -305,9 +305,21 @@ void physics_freeze_hp(PhysicsWorld *world, int freeze);
  * of it lands in whatever is standing on the bar — see BAR_MAX_RISE_SPEED.
  *
  * Call once per step before physics_step. `count` 0 tears the row down, which
- * is also what an unconfigured compositor does forever. */
-void physics_set_bars(PhysicsWorld *world, const float *levels, int count,
-                      double origin_x, double span_w, double max_h,
-                      int screen_h, double max_rise, double dt);
+ * is also what an unconfigured compositor does forever.
+ *
+ * One row per desktop, because with several monitors several desktops are on
+ * screen at once and each has its own floor. `desktop` outside
+ * 0..FWM_DESKTOPS-1 is ignored. */
+void physics_set_bars_desktop(PhysicsWorld *world, int desktop,
+                              const float *levels, int count,
+                              double origin_x, double span_w, double max_h,
+                              int screen_h, double max_rise, double dt);
+/* Every desktop's row torn down. */
+void physics_clear_bars(PhysicsWorld *world);
+
+/* The floor windows of `desktop` rest on, in that monitor's px: its height
+ * (desktop_h, else `screen_h`) less what a solid bar reserved, never above the
+ * ceiling. What the visualiser stands its rows on. */
+double physics_floor_y(const PhysicsWorld *world, int desktop, int screen_h);
 
 #endif /* FWM_PHYSICS_H */

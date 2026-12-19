@@ -54,6 +54,7 @@
 #include "snapshot.h"
 #include "server_internal.h"
 #include "glass.h"
+#include "theme.h"
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -1068,8 +1069,38 @@ void server_sound_sync(FwmServer *server) {
         wlr_log(WLR_ERROR, "sound: could not start the mixer thread");
 }
 
+/* Where the bars of the desktop on `mon` stand, in that monitor's own px: its
+ * physics floor, so a dock that [physics] solid_bars stands windows on top of
+ * has the drawn bars and the pushing ones rise from the same line. */
+static int cava_floor(FwmServer *server, FwmOutput *mon) {
+    int d = mon->desktop;
+    if (d < 0 || d >= FWM_DESKTOPS) return mon->box.height;
+    return (int)lround(physics_floor_y(&server->physics, d, mon->box.height));
+}
+
+void server_cava_update_strips(FwmServer *server) {
+    if (!server || !server->cava) return;
+    CavaStripSpec specs[CAVA_MAX_STRIPS];
+    int n = 0;
+    FwmOutput *o;
+    wl_list_for_each(o, &server->outputs, link) {
+        if (n >= CAVA_MAX_STRIPS) break;
+        if (!o->enabled || o->box.width <= 0 || o->box.height <= 0) continue;
+        specs[n].output = o->wlr_output->name;
+        specs[n].x      = o->box.x;
+        specs[n].top    = o->box.y;
+        specs[n].bottom = o->box.y + cava_floor(server, o);
+        specs[n].w      = o->box.width;
+        n++;
+    }
+    cava_set_strips(server->cava, specs, n, server->config.cava.height);
+}
+
 void server_cava_sync(FwmServer *server) {
     int want = server->config.cava.mode;
+    int want_bars = server->config.cava.bars;
+    if (want_bars < 2) want_bars = 2;
+    if (want_bars > CONFIG_MAX_BARS) want_bars = CONFIG_MAX_BARS;
 
     /* Debug: FWM_TEST_CAVA_MODE forces the mode on for a nested run, whose
      * config.toml is the user's real one and almost certainly has no [cava].
@@ -1097,11 +1128,19 @@ void server_cava_sync(FwmServer *server) {
             wlr_log(WLR_INFO, "cava: no audio capture available — waiting for a sound server");
             server->cava_reported = 1;
         }
-        physics_set_bars(&server->physics, NULL, 0, 0.0, 0.0, 0.0, 0, 0.0, 0.0);
+        physics_clear_bars(&server->physics);
         cava_destroy(server->cava);
         server->cava = NULL;
         server->cava_retry_at = server_now_s() + CAVA_RETRY_S;
         return;
+    }
+
+    /* A new bar count re-cuts the bands and the rects but keeps the capture:
+     * restarting it would leave the row flat while the thread starts again. */
+    if (server->cava && cava_bars(server->cava) != want_bars) {
+        physics_clear_bars(&server->physics);
+        cava_set_bars(server->cava, want_bars);
+        server_cava_update_strips(server);
     }
 
     /* Compared against the attempt, not against the live instance: cava is NULL
@@ -1111,11 +1150,11 @@ void server_cava_sync(FwmServer *server) {
         /* A mode change is a rebuild, not a toggle: the visual half owns a scene
          * subtree that only exists when it is on, and the physical half owns
          * bodies in the world. Tear the row out of the world first —
-         * cava_destroy takes the levels with it, and physics_set_bars would
-         * otherwise keep stepping bodies against numbers that no longer
+         * cava_destroy takes the levels with it, and physics_set_bars_desktop
+         * would otherwise keep stepping bodies against numbers that no longer
          * exist. */
         if (server->cava) {
-            physics_set_bars(&server->physics, NULL, 0, 0.0, 0.0, 0.0, 0, 0.0, 0.0);
+            physics_clear_bars(&server->physics);
             cava_destroy(server->cava);
             server->cava = NULL;
         }
@@ -1151,6 +1190,7 @@ void server_cava_sync(FwmServer *server) {
     server->cava = cava_create(server->layer_background, &cfg,
                                server->screen_width, server->screen_height);
     if (server->cava) {
+        server_cava_update_strips(server);
         server->cava_reported = 0;
     } else if (!server->cava_reported) {
         wlr_log(WLR_INFO, "cava: no sound server yet — bars will start when one appears");
@@ -1724,16 +1764,21 @@ static int physics_tick_cb(void *data) {
     if (server->modes_buffer) {
         ModesState ms;
         server_modes_state(server, &ms);
+        theme_use_output(server_panel_output_name(server, server->modes_buffer));
         modes_menu_tick(server->modes_buffer, &ms, elapsed);
+        theme_use_output(NULL);
     }
 
     /* And the stats menu's, on the same terms. Not optional and not merely
      * decorative: the rows are staggered in by this tick from a reveal of zero,
      * so a menu nobody advances is a panel with nothing drawn in it. */
-    if (server->stats_buffer)
+    if (server->stats_buffer) {
+        theme_use_output(server_panel_output_name(server, server->stats_buffer));
         stats_menu_tick(server->stats_buffer, server->stats,
                         glass_fill(&server->config, server->config.decor.tray_opacity),
                         elapsed);
+        theme_use_output(NULL);
+    }
 
     /* The readouts. Sampling is cheap on the ticks where nothing is due, and
      * only a value that CHANGED asks for a repaint — a tray redrawn at the
@@ -1743,10 +1788,13 @@ static int physics_tick_cb(void *data) {
         server_request_tray_redraw(server);
         /* The open menu shows each sensor's live value beside its switch, so it
          * is as stale as the pill would be. */
-        if (server->stats_buffer)
+        if (server->stats_buffer) {
+            theme_use_output(server_panel_output_name(server, server->stats_buffer));
             stats_menu_redraw(server->stats_buffer, server->stats,
                               glass_fill(&server->config,
                                          server->config.decor.tray_opacity));
+            theme_use_output(NULL);
+        }
     }
 
     /* Audio spectrum. Analysed once per TICK rather than once per step: it is
@@ -1754,7 +1802,12 @@ static int physics_tick_cb(void *data) {
      * FFT twice over a tick that paid for two steps would just decay the bars
      * twice as fast on a slow frame. */
     server_cava_sync(server);
-    if (server->cava) cava_tick(server->cava, &server->config.cava, elapsed);
+    if (server->cava) {
+        /* Every tick: the floor moves with a panel's exclusive zone, and an
+         * unchanged layout costs a compare. */
+        server_cava_update_strips(server);
+        cava_tick(server->cava, &server->config.cava, elapsed);
+    }
 
     /* The grass: the wind, and the path by which a config change reaches the
      * strip. Sync first — a patch regrown this tick should feel the same gust
@@ -1834,34 +1887,31 @@ static int physics_tick_cb(void *data) {
     /* Physics steps: as many whole 1/60 steps as the real time since the last
      * tick paid for (see the accumulator at the top). Usually one. */
     for (int i = 0; i < steps; i++) {
-        /* The bar row stands on the floor of the desktop the camera is parked
-         * on. Anchoring it to the ACTIVE DESKTOP rather than to camera_x is
-         * deliberate: the row is kinematic and infinitely heavy, so sliding it
-         * sideways during a desktop switch would sweep every window it passed
-         * into the far wall. It jumps a whole screen once instead. */
+        /* One bar row per visible monitor desktop so physical cava pushes
+         * windows on every screen rather than only the cursor's. */
         int bar_n = 0;
         const float *bar_lvl = cava_levels(server->cava, &bar_n);
         if (bar_lvl && bar_n > 0) {
-            int bar_desk = server_active_desktop(server);
-            /* A monitor that is off carries desktop -1, and the active output
-             * is only ever an enabled one — but this now indexes an array, so
-             * "in practice" is no longer a good enough reason not to check. */
-            if (bar_desk < 0 || bar_desk >= FWM_DESKTOPS) bar_desk = 0;
-            int bar_h = server->physics.desktop_h[bar_desk] > 0
-                      ? server->physics.desktop_h[bar_desk] : server->screen_height;
-            physics_set_bars(&server->physics, bar_lvl, bar_n,
-                             (double)bar_desk * server->screen_width,
-                             (double)server->screen_width,
-                             server->config.cava.height * server->config.cava.push,
-                             /* The row rises out of the FLOOR, wherever that
-                              * currently is: with solid_bars on and a dock at
-                              * the bottom, the floor is the top of the dock and
-                              * a visualiser sunk below it would never show. And
-                              * the floor is now that desktop's monitor, so a
-                              * row on a short screen rises out of the short
-                              * screen rather than from under it. */
-                             bar_h - server->physics.inset_bottom,
-                             BAR_MAX_RISE_SPEED * server->config.cava.push, dt);
+            double max_rise = BAR_MAX_RISE_SPEED * server->config.cava.push;
+            for (int d = 0; d < FWM_DESKTOPS; d++) {
+                FwmOutput *mon = server_output_showing(server, d);
+                if (!mon || !mon->enabled || mon->box.width <= 0 || mon->box.height <= 0) {
+                    physics_set_bars_desktop(&server->physics, d, NULL, 0,
+                                             0.0, 0.0, 0.0, 0, 0.0, 0.0);
+                    continue;
+                }
+                /* The same floor and the same ceiling the drawn strip uses
+                 * (cava_floor, and no taller than the monitor), so a window
+                 * rests on the bar you can see. */
+                int floor_y = cava_floor(server, mon);
+                double max_h = server->config.cava.height;
+                if (max_h > floor_y) max_h = floor_y;
+                max_h *= server->config.cava.push;
+                physics_set_bars_desktop(&server->physics, d, bar_lvl, bar_n,
+                                         (double)d * server->screen_width,
+                                         (double)mon->box.width, max_h,
+                                         floor_y, max_rise, dt);
+            }
         }
 
         server_planes_sync(server);

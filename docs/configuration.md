@@ -607,6 +607,8 @@ kbd_variant  = ""
 kbd_options  = "grp:alt_shift_toggle"
 repeat_rate  = 25       # chars/s
 repeat_delay = 600      # ms before repeat starts
+#caps_hold_ms = 400     # CapsLock locks only when held this long; 0 = on the press
+#caps_tap     = "layout" # what a shorter tap does: "none" or "layout"
 knob_accel   = 4        # how far a SPUN knob steps at most; 1 = off
 seam         = "nearest" # the overhang at a screen edge: through, or "off"
 
@@ -625,6 +627,20 @@ tap = true              # tap-to-click
 
 Keep a Latin layout **first** in `kbd_layout`: binds fall back to it, so
 `Super+Q` keeps working while you are typing in another script.
+
+`caps_hold_ms` (0..5000) makes CapsLock lock only once it has been **held**
+that long; a tap does nothing, which spares the sentence after the one you are
+typing. 0, the default, locks on the press as always. Around 400 is deliberate
+without being a wait. The key is found by what the keymap says it does, so a
+CapsLock moved by `kbd_options` moves with it, and one remapped into an Escape
+is left alone.
+
+`caps_tap = "layout"` gives that idle tap a job: it steps to the next
+`kbd_layout`, while a hold still locks. It needs `caps_hold_ms` and at least two
+layouts, and replaces a `grp:caps_toggle` in `kbd_options` rather than sitting
+beside it — that option stops the key being CapsLock at all, and the hold would
+have nothing to lock. Both are live: `fwmctl set input.caps_hold_ms 400`,
+`fwmctl set input.caps_tap 1` (0 = none, 1 = layout).
 
 `knob_accel` (1..16) is how many steps one detent of a keyboard knob may become
 when it is spun rather than clicked — in the radial menu, the launcher and the
@@ -1351,11 +1367,17 @@ max_hz      = 12000.0
 The two halves of `mode` are independent: `visual` draws bars that never touch a
 window, `physical` makes them real but invisible — a row of solid bodies along
 the floor that windows stand on and get thrown by. `both` is the point of the
-feature. Pushing only works on a desktop in physics mode, and the row stands on
-the floor of the desktop you are looking at.
+feature. Pushing only works on a desktop in physics mode.
+
+Every monitor gets its own row, standing on the floor of the desktop it shows,
+so windows dance on both screens at once. Each row is coloured from its own
+monitor's wallpaper, and never rises past the top of that monitor. With
+[`[physics] solid_bars`](#physics) the floor sits on top of a bottom dock, and the
+drawn bars stand there too, on the same line the windows are pushed from.
 
 Every knob is live: `fwmctl set cava.push 2` while the music plays. `bars` is the
-exception — it rebuilds every bar body, so it takes a reload.
+exception — it rebuilds every bar body, so it takes a reload (the capture keeps
+running through it).
 
 ## grass
 

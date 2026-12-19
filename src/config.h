@@ -381,6 +381,7 @@ typedef struct {
  * short shadow; at or below 0 it is night.
  */
 enum { SUN_MODE_MANUAL = 0, SUN_MODE_CLOCK = 1 };
+enum { CAPS_TAP_NONE = 0, CAPS_TAP_LAYOUT = 1 };
 
 typedef struct {
     int    enabled;        /* 0 = no shadows, and none of this runs */
@@ -539,6 +540,13 @@ typedef struct {
      * without taking the key away: a tap does nothing at all, and nothing at
      * all is what a tap was already worth. */
     int  caps_hold_ms;
+
+    /* [input] caps_tap = "layout" (CAPS_TAP_LAYOUT): the tap that
+     * caps_hold_ms leaves idle moves to the next xkb layout instead. Only meaningful with a hold set —
+     * without one there is no tap to tell apart from the lock. Kept apart
+     * from grp:caps_toggle on purpose: that option makes the key stop being
+     * CapsLock at all, and the hold could then never lock anything. */
+    int  caps_tap;   /* CAPS_TAP_*; an int so config_set can carry it */
 
     /* How far one detent of a knob may carry a menu when it is being spun
      * rather than clicked: 1 is off, and the steps in between are earned by
